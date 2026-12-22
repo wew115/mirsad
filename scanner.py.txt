@@ -1,0 +1,1111 @@
+import json, hashlib, math, re, ipaddress
+from collections import Counter
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+KINDS = {"1": "url", "2": "file", "3": "message", "4": "hash"}
+# بيانات تدريب تعليمية من تأليفنا. نفصل أمثلة الاستدراج عن أمثلة الاستخدام العادي.
+BAIT = [
+    "عاجل حسابك موقوف اضغط هنا لتحديث بياناتك",
+    "مبروك ربحت جائزة اضغط لاستلام جائزتك الآن",
+    "ارسل رمز التحقق فورا لتجنب اغلاق حسابك",
+    "اكد كلمة المرور الان وسيتم تفعيل حسابك",
+    "ادخل بيانات البطاقة لاستلام الجائزة",
+    "تم تعليق حسابك حدث بياناتك على الرابط فورا",
+    "ادفع رسوم الشحنة الان اضغط هنا",
+    "ارسل الرقم السري لتأكيد هويتك عاجل",
+    "urgent verify your password now account suspended",
+    "claim free prize click here now win reward",
+    "send verification code immediately unlock account",
+    "confirm card details now payment overdue",
+    "urgent login verify account password update",
+    "free gift bonus claim prize winner",
+]
+NORMAL = [
+    "موعد اجتماع الفريق بعد الحصة غدا",
+    "هذا رابط الدرس وجدول الاختبارات",
+    "يرجى مراجعة تقرير المشروع قبل العرض",
+    "تذكير بموعد تسليم الواجب على المنصة",
+    "لا تشارك رمز التحقق مع اي شخص",
+    "لا ترسل كلمة المرور حافظ على امان حسابك",
+    "تم ارسال المرفق المطلوب شكرا",
+    "تجدون ملخص الدرس في الملف المرفق",
+    "team meeting tomorrow after school",
+    "review the project report and presentation",
+    "never share your password or verification code",
+    "school library books homework class notes",
+    "account settings help privacy support",
+    "download project documentation and resources",
+]
+
+
+def words(text):
+    text = unquote(text).lower().translate(str.maketrans("أإآ", "ااا"))
+    return re.findall(r"[^\W\d_]{2,}", text)
+
+
+def train(examples):
+    return Counter(word for example in examples for word in words(example))
+
+
+BAD, GOOD = train(BAIT), train(NORMAL)
+VOCAB = set(BAD) | set(GOOD)
+
+
+def language_risk(text):
+    """Multinomial Naive Bayes with equal priors and Laplace smoothing."""
+    known = set(words(text)) & VOCAB  # لا نضاعف أثر تكرار الكلمة نفسها
+    log_odds = 0.0
+    for word in sorted(known):
+        p_bad = (BAD[word] + 1) / (sum(BAD.values()) + len(VOCAB))
+        p_good = (GOOD[word] + 1) / (sum(GOOD.values()) + len(VOCAB))
+        log_odds += math.log(p_bad / p_good)
+    clues = sorted(w for w in known if BAD[w] > GOOD[w])
+    if len(clues) >= 2 and log_odds >= 1.6:
+        return "وجد النموذج كلمات تشبه رسائل الاستدراج مثل " + "، ".join(clues[:4]) + "."
+    return ""
+
+
+# فحص بنية الرابط محليًا. لا يفتح أي رابط ولا يتتبع تحويلًا عبر الشبكة.
+import re
+from urllib.parse import unquote, urlsplit
+
+
+_LINK_BRANDS = {
+    "paypal": "paypal.com paypal.me",
+    "microsoft": "microsoft.com microsoftonline.com live.com office.com",
+    "outlook": "outlook.com office.com live.com microsoft.com",
+    "apple": "apple.com icloud.com",
+    "icloud": "icloud.com apple.com",
+    "google": "google.com google.com.sa google.co.uk googleapis.com",
+    "gmail": "gmail.com google.com",
+    "amazon": "amazon.com amazon.sa amazon.ae amazon.co.uk amazon.de",
+    "instagram": "instagram.com facebook.com",
+    "facebook": "facebook.com fb.com",
+    "whatsapp": "whatsapp.com whatsapp.net wa.me",
+    "netflix": "netflix.com",
+    "discord": "discord.com discord.gg discordapp.com",
+    "steamcommunity": "steamcommunity.com steampowered.com",
+    "roblox": "roblox.com",
+    "absher": "absher.sa gov.sa",
+    "nafath": "iam.gov.sa gov.sa",
+    "alrajhibank": "alrajhibank.com.sa",
+    "splonline": "splonline.com.sa",
+}
+# عيّنة من الحروف المتشابهة بصريًا، للمقارنة فقط دون تغيير النطاق المراد فحصه.
+_LINK_SIMILAR = str.maketrans({
+    "0": "o", "1": "l", "3": "e", "5": "s", "а": "a", "е": "e", "о": "o",
+    "р": "p", "с": "c", "ѕ": "s", "у": "y", "х": "x", "і": "i", "ј": "j",
+    "ӏ": "l", "һ": "h", "ԁ": "d", "ο": "o", "α": "a", "ι": "i", "ρ": "p",
+})
+_LINK_REDIRECT = set(
+    "url uri u to target dest destination next return returnto returnurl continue "
+    "redirect redirectto redirecturi redirecturl redirectlink redir link goto out "
+    "forward callback callbackurl successurl rurl deeplink".split()
+)
+_LINK_SECRETS = set(
+    "password passwd pwd passcode otp otpcode verificationcode accesstoken idtoken "
+    "refreshtoken token apikey authkey clientsecret secret sessionid session "
+    "signature xamzsignature xgoogsignature resettoken authtoken".split()
+)
+
+
+def _link_decode(text):
+    # تعمّد تحديد عدد مرات فك الترميز، خصوصًا للروابط المتداخلة.
+    for _ in range(3):
+        if "%" not in text:
+            break
+        text = unquote(text)
+    return text
+
+
+def link_has_sensitive_data(value):
+    """حاجز إضافي للمشاركة الخارجية. لا يضمن اكتشاف جميع الأسرار."""
+    if not isinstance(value, str) or len(value) > 2048:
+        return True
+    lower = _link_decode(value).lower()
+    for pair in re.split(r"[?&#;]", lower)[1:]:
+        name, _, item = pair.partition("=")
+        key = name.replace("-", "").replace("_", "")
+        if item and (key in _LINK_SECRETS or key == "code"):
+            return True
+    return bool(re.search(r"://[^/?#\s]*@", lower))
+
+
+def _link_brand(host, path, strong, warnings):
+    labels = host.split(".")
+    display = []
+    for label in labels:
+        if label.startswith("xn--"):
+            try:
+                label = label.encode("ascii").decode("idna").lower()
+            except (ValueError, UnicodeError):
+                warnings.append("تعذّر التحقق من حروف النطاق الدولي. راجع اسم الموقع بعناية.")
+                continue
+            if re.search("[a-z]", label) and re.search("[\u0370-\u052f]", label):
+                warnings.append("يجمع اسم النطاق بين أبجديات مختلفة قد تتشابه حروفها بصريًا.")
+        display.append(label)
+    tokens = {t for label in display for t in label.split("-") if t}
+    account = bool(set(re.findall("[a-z]+", host + "/" + path.lower())) & {
+        "login", "signin", "logon", "verify", "verification", "secure", "password",
+        "unlock", "recover", "reset", "billing", "payment", "otp", "authenticate",
+    })
+    similar = {t.translate(_LINK_SIMILAR) for t in tokens if t != t.translate(_LINK_SIMILAR)}
+    for brand, aliases in _LINK_BRANDS.items():
+        expected = aliases.split()
+        if any(host == name or host.endswith("." + name) for name in expected):
+            continue
+        # توجد امتدادات محلية شرعية كثيرة. لا نحكم على اختلاف الامتداد وحده.
+        masked = any(("." + name + ".") in ("." + host) for name in expected
+                     if name.startswith(brand + "."))
+        if (len(labels) >= 3 and len(labels[-1]) == 2 and labels[-3] == brand
+                and labels[-2] in ("com", "co")):
+            continue
+        looks_like = brand in similar
+        if masked or looks_like:
+            bucket = strong if account else warnings
+            bucket.append("يشبه اسم المضيف عنوان " + brand + " لكن النطاق مختلف. تحقّق من العنوان الرسمي.")
+        elif brand in tokens and account and (brand not in labels or labels.index(brand) < len(labels) - 2):
+            warnings.append("يجمع العنوان اسم " + brand + " مع مؤشرات دخول أو دفع على نطاق مختلف.")
+
+
+def inspect_link(value):
+    """أدلة قوية، تنبيهات، حدود الفحص، ونطاقات إضافية صريحة للمطابقة المحلية."""
+    strong, warnings, limits, extra = [], [], [], []
+    if not isinstance(value, str) or not value.strip() or len(value) > 2048:
+        return [], [], ["تعذّر تحليل بنية الرابط ضمن حدود الفحص."], []
+    value = value.strip()
+    if not re.match(r"(?i)^https?://", value):
+        value = "https://" + value.removeprefix("//")
+    queue = [(value, 0, "")]
+    seen = {value}
+    primary = ""
+    if link_has_sensitive_data(value):
+        warnings.append("قد يتضمن الرابط رمزًا أو بيانات خاصة. لا تشارك العنوان الكامل مع الآخرين.")
+    for current, depth, parent in queue:
+        try:
+            parts = urlsplit(current)
+            host = (parts.hostname or "").rstrip(".").encode("idna").decode("ascii").lower()
+            if (parts.scheme not in ("http", "https") or not host or parts.port == 0
+                    or len(host) > 253 or not re.fullmatch("[a-z0-9.:-]+", host)):
+                raise ValueError
+        except (ValueError, UnicodeError):
+            limits.append("تعذّر التحقق من بنية أحد العناوين.")
+            continue
+        if depth == 0:
+            primary = host
+        elif host != parent:
+            warnings.append("يتضمّن الرابط وجهة محتملة على مضيف آخر. راجع الوجهة قبل المتابعة.")
+            if host != primary and host not in extra:
+                extra.append(host)
+        path = _link_decode(parts.path)
+        _link_brand(host, path, strong, warnings)
+        if parts.username is not None:
+            apparent = unquote(parts.username).lower().rstrip(".")
+            if apparent != host and re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,24}", apparent):
+                strong.append("ظهر اسم موقع قبل علامة @ بينما يتّجه الرابط إلى مضيف مختلف.")
+        if re.search(r"[\u202a-\u202e\u2066-\u2069\u200b\ufeff]", _link_decode(current)):
+            warnings.append("يحتوي الرابط على محارف خفية قد تغيّر طريقة عرض العنوان.")
+        if re.search(r"\.(?:exe|scr|bat|cmd|com|msi|apk|ps1|hta|vbs|lnk|jar|js|dmg|pkg|iso)(?:$|[;/])", path.lower()):
+            if depth or not path.lower().endswith((".exe", ".scr", ".bat", ".msi", ".apk", ".ps1")):
+                warnings.append("يشير أحد المسارات إلى ملف قد يشغّل تعليمات أو يثبّت برنامجًا.")
+        if host in {"cutt.ly", "tiny.cc", "shorturl.at", "ow.ly", "buff.ly", "rebrand.ly", "lnkd.in", "s.id"}:
+            warnings.append("الرابط مختصر ولا تظهر وجهته النهائية.")
+        for pair in re.split(r"[&;?]", parts.query + "&" + parts.fragment):
+            name, _, dest = pair.partition("=")
+            if unquote(name).lower().replace("-", "").replace("_", "") not in _LINK_REDIRECT:
+                continue
+            dest = _link_decode(dest).strip()
+            if dest.startswith("//"):
+                dest = "https:" + dest
+            if not re.match(r"(?i)^https?://", dest) or dest in seen:
+                continue
+            if depth >= 2 or len(queue) >= 9:
+                limits.append("تجاوز عدد الوجهات المضمّنة أو عمقها حدّ الفحص المحلي.")
+                break
+            seen.add(dest)
+            queue.append((dest, depth + 1, host))
+    if extra:
+        limits.append("حُلّلت الوجهات المكتوبة داخل الرابط فقط. لم نتتبّع أي تحويل عبر الشبكة.")
+    return tuple(list(dict.fromkeys(group)) for group in (strong, warnings, limits, extra))
+
+
+def inspect_content(name, data, complete=True):
+    """مؤشرات ساكنة فقط. لا ننفّذ الملفات ولا نفتح روابطها."""
+    import re
+    import struct
+
+    strong, warnings, limitations = [], [], []
+    if data.startswith(b"MSCF") or data.startswith(b"\x7fELF") or data.startswith(b"\x00asm"):
+        warnings.append("قد يتضمّن الملف حزمة تثبيت أو تعليمات تنفيذية.")
+    if b"%PDF-" in data[:1024]:
+        sample=data[:2097152]
+        if re.search(rb"/(?:JS|JavaScript|Launch|RichMedia|EmbeddedFile|SubmitForm|AA)\b",sample):
+            warnings.append("يتضمن مستند PDF مؤشرات مرفقات أو تعليمات نشطة.")
+        if b"/Encrypt" in sample or b"/Encrypt" in data[-65536:]:
+            limitations.append("توجد إشارة إلى تشفير مستند PDF. لم نفك التشفير.")
+    if not complete:
+        limitations.append("لكبر حجم الملف، اقتصر التحليل البنيوي على بدايته.")
+    if not data:
+        return strong, warnings, limitations + ["لا تتوفّر بيانات لتحليل المحتوى."]
+    name = name.casefold().rstrip(" .")
+    stem, dot, ext = name.rpartition(".")
+    if not dot:
+        ext = ""
+    docs = set("pdf doc docx xls xlsx ppt pptx txt csv png jpeg jpg gif webp bmp mp3 mp4".split())
+    active = set(("exe dll sys msi scr cmd bat com ps1 psm1 vbs vbe js jse wsf wsh hta "
+                  "lnk url reg scf cpl jar apk sh py pl rb elf so pif chm msix appx appinstaller "
+                  "msc xll sct iso img dmg vhd vhdx diagcab desktop wasm").split())
+    if ext in active - set("exe dll msi scr cmd bat com ps1 vbs js hta lnk jar apk sh py".split()):
+        warnings.append("قد يشغّل هذا النوع تعليمات أو يفتح وجهة خارجية أو يحتوي على برامج.")
+    if any(c in name for c in "\u202a\u202b\u202d\u2066\u2067\u2068"):
+        warnings.append("يتضمن الاسم محارف قد تغيّر ترتيب عرض الامتداد.")
+    # نطلب توقيعين متّسقين قبل تصنيف ملف ذي امتداد مستند على أنه برنامج ويندوز.
+    if data.startswith(b"MZ") and len(data) >= 64:
+        offset = int.from_bytes(data[60:64], "little")
+        if 64 <= offset <= len(data) - 24 and data[offset:offset+4] == b"PE\0\0":
+            if ext in docs or (ext in active and "." in stem and stem.rsplit(".", 1)[-1] in docs):
+                strong.append("ترويسة برنامج ويندوز مع اسم يوحي بأنه مستند أو وسائط. لا تشغّله.")
+    if data.startswith(b"L\0\0\0\x01\x14\x02\0\0\0\0\0\xc0\0\0\0\0\0\0F"):
+        if ext in docs:
+            strong.append("محتوى الملف اختصار ويندوز رغم أن اسمه يوحي بمستند أو وسائط.")
+        else:
+            warnings.append("اختصار ويندوز قد يفتح برنامجًا أو وجهة أخرى.")
+    if data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+        limitations.append("لم نفحص مكوّنات حاوية OLE الداخلية أو نفك تشفيرها.")
+        if any(key.encode("utf-16le") in data[:2097152] for key in ("_VBA_PROJECT", "VBA", "Macros")):
+            warnings.append("توجد إشارات داخلية لوحدات ماكرو في مستند Office.")
+    # نقرأ دليل ZIP فقط. نحدّ عدد السجلات وحجم البيانات حتى مع الأرشيفات التالفة.
+    footer = data.rfind(b"PK\x05\x06", max(0, len(data) - 65557)) if complete else -1
+    is_zip = data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))
+    if is_zip or (footer >= 0 and footer + 22 <= len(data) and
+                  footer + 22 + int.from_bytes(data[footer+20:footer+22], "little") == len(data)):
+        try:
+            if footer < 0 or footer + 22 > len(data):
+                raise ValueError
+            disk, start, here, count, size, pos, comment = struct.unpack_from("<4H2IH", data, footer+4)
+            if (disk or start or here != count or pos + size != footer
+                    or footer + 22 + comment != len(data)):
+                raise ValueError
+            truncated = count > 2048 or size > 2097152
+            end = min(footer, pos + 2097152)
+            for _ in range(min(count, 2048)):
+                if pos + 46 > end or data[pos:pos+4] != b"PK\x01\x02":
+                    raise ValueError
+                flags = struct.unpack_from("<H", data, pos+8)[0]
+                length, extra, note = struct.unpack_from("<3H", data, pos+28)
+                next_pos = pos + 46 + length + extra + note
+                if next_pos > end or not length:
+                    raise ValueError
+                item = data[pos+46:pos+46+length].lower().replace(b"\\", b"/")
+                pos = next_pos
+                if flags & 1:
+                    warnings.append("يحتوي الأرشيف على عناصر مشفّرة لم نتمكّن من فحصها.")
+                if (item.startswith((b"/", b"../")) or b"/../" in item or b":" in item[:3]
+                        or b"\0" in item or b"\xe2\x80\xae" in item):
+                    warnings.append("يحتوي الأرشيف على اسم مضلّل أو مسار قد يخرج عن مجلد الاستخراج.")
+                if item.endswith(b"/"):
+                    continue
+                leaf = item.rsplit(b"/", 1)[-1].rstrip(b" .")
+                suffix = leaf.rsplit(b".", 1)[-1].decode("ascii", "replace") if b"." in leaf else ""
+                if suffix in active:
+                    warnings.append("تتضمن قائمة الأرشيف برنامجًا أو اختصارًا أو ملفًا قد يشغّل تعليمات.")
+                if suffix in {"zip", "7z", "rar", "tar", "gz", "bz2", "xz", "tgz"}:
+                    warnings.append("يوجد أرشيف متداخل لم تُفحص محتوياته.")
+                if leaf == b"vbaproject.bin" or suffix in {"docm","xlsm","pptm","dotm","xlam"}:
+                    warnings.append("تشير أسماء مكوّنات الأرشيف إلى وجود ماكرو أو مستند يدعمه.")
+                if b"/embeddings/" in item or b"/activex/" in item:
+                    warnings.append("يتضمّن المستند مكوّنات مضمّنة تستحق المراجعة.")
+            if truncated or pos != footer:
+                raise ValueError
+
+        except (ValueError, struct.error):
+            limitations.append("تعذّرت قراءة دليل ZIP بالكامل بسبب تنسيقه أو حدّ الفحص.")
+    elif (data.startswith((b"Rar!\x1a\x07", b"7z\xbc\xaf\x27\x1c", b"\x1f\x8b", b"\xfd7zXZ\0", b"BZh"))
+          or ext in {"rar", "gz", "tgz", "7z", "tar", "xz", "bz2", "iso", "dmg"}):
+        limitations.append("لم نفكّ هذه الحاوية أو نفحص الملفات الموجودة بداخلها.")
+    else:
+        # حد ثابت لبحث الأنماط، بلا فك ترميز تعليمات أو تنفيذها.
+        sample = data[:2097152]
+        if sample.startswith((b"\xff\xfe", b"\xfe\xff")):
+            sample = sample.decode("utf-16", "replace").encode("utf-8")
+        sample = sample.lower()
+        if (b"%pdf-" in sample[:1024] and
+                any(key in sample for key in (b"/embeddedfile", b"/submitform", b"/richmedia", b"/importdata"))):
+            warnings.append("يتضمن ملف PDF مرفقات أو إجراءات قد تتعامل مع بيانات خارجية.")
+        if sample.lstrip().startswith(b"{\\rtf") and any(x in sample for x in (b"\\object", b"\\objdata")):
+            warnings.append("يحتوي مستند RTF على إشارة لكائن مضمّن.")
+        if sample.lstrip().startswith(b"[internetshortcut]") and b"url=" in sample:
+            warnings.append("يحدد الملف وجهة تُفتح عند استخدام هذا الاختصار.")
+        markup = (ext in {"html", "htm", "svg", "xhtml", "hta"} or
+                  any(t in sample[:8192] for t in (b"<!doctype html", b"<html", b"<svg", b"<form", b"<script")))
+        if markup:
+            if (b"<input" in sample and re.search(rb"""\btype\s{0,24}=\s{0,24}["']?password\b""", sample)):
+                warnings.append("يتضمن الملف حقلًا لإدخال كلمة مرور. لا تكتب بيانات دخولك فيه.")
+            if any(x in sample for x in (b"<script", b"javascript:", b"<iframe", b"onload=", b"onerror=")):
+                warnings.append("يتضمّن الملف محتوى ويب نشطًا قد يعمل عند فتحه في المتصفح.")
+        if ext in active or markup or data.startswith(b"#!"):
+            remote = any(x in sample for x in (b"downloadstring", b"downloadfile", b"invoke-webrequest", b"xmlhttp"))
+            execute = any(x in sample for x in (b"invoke-expression", b"start-process", b"wscript.shell", b"shell.application"))
+            if remote and execute:
+                warnings.append("توجد إشارات إلى طلبات شبكة وتشغيل تعليمات في الملف نفسه.")
+        if len(data) > 2097152 and complete:
+            limitations.append("شمل البحث عن الأنماط النصية أول ميجابايتين من الملف.")
+    return strong, list(dict.fromkeys(warnings)), list(dict.fromkeys(limitations))
+
+
+def inspect_archive(data):
+    """افحص عددًا محدودًا من عناصر ZIP في الذاكرة، دون استخراجها إلى القرص أو فتح أرشيف متداخل."""
+    import binascii
+    import hashlib
+    import struct
+    try:
+        import zlib
+    except ImportError:
+        zlib = None
+
+    strong, warnings, limits, member_hashes = [], [], [], []
+    footer = data.rfind(b"PK\x05\x06", max(0, len(data) - 65557))
+    if footer < 0 or footer + 22 > len(data):
+        if data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
+            limits.append("تعذّر تحليل عناصر ZIP لغياب دليل كامل.")
+        return strong, warnings, limits, member_hashes
+    disk, start, here, count, size, pos, comment = struct.unpack_from("<4H2IH", data, footer+4)
+    if (disk or start or here != count or pos + size != footer or footer + 22 + comment != len(data)
+            or count > 512 or size > 2 * 1024 * 1024):
+        limits.append("لم تُفحص عناصر ZIP. الدليل غير مدعوم أو يتجاوز ٥١٢ سجلًا أو ميجابايتين.")
+        return strong, warnings, limits, member_hashes
+    directory = pos
+    entries = []
+    # اقرأ الدليل بالكامل أولًا، حتى لا نقبل سجلات جزئية أو أعدادًا غير متطابقة.
+    for _ in range(count):
+        if pos + 46 > footer or data[pos:pos+4] != b"PK\x01\x02":
+            break
+        flags, method, crc, packed, length, n, x, c, volume, offset = struct.unpack_from(
+            "<HH4xIIIHHHH6xI", data, pos+8)
+        end = pos + 46 + n + x + c
+        if not n or end > footer or volume:
+            break
+        raw = data[pos+46:pos+46+n]
+        pos = end
+        if not raw.endswith(b"/") or length:
+            entries.append((offset, raw, flags, method, crc, packed, length))
+    else:
+        if pos == footer:
+            pos = -1
+    if pos != -1:
+        limits.append("لم تُفحص العناصر لأن دليل ZIP غير متّسق.")
+        return strong, warnings, limits, member_hashes
+
+    max_one = 2 * 1024 * 1024
+    remaining = 8 * 1024 * 1024
+    checked = 0
+    previous_end = 0
+    for offset, raw, flags, method, crc, packed, length in sorted(entries)[:32]:
+        if flags & 1:
+            limits.append("تخطّينا عناصر محمية بكلمة مرور.")
+            continue
+        if (flags & ~0x080E or method not in (0, 8) or (method == 8 and zlib is None)):
+            limits.append("تخطّينا عناصر بطريقة تخزين غير مدعومة.")
+            continue
+        if length > min(max_one, remaining) or packed > max_one + 65536 or len(raw) > 4096:
+            limits.append("تخطّينا عناصر تتجاوز حدود الحجم أو طول الاسم.")
+            continue
+        if (offset < previous_end or offset + 30 > directory or data[offset:offset+4] != b"PK\x03\x04"
+                or b"\0" in raw):
+            limits.append("تخطّينا عناصر بترويسة غير صالحة أو متداخلة.")
+            continue
+        lf, lm, lc, lp, ls, n, extra = struct.unpack_from("<HH4xIIIHH", data, offset+6)
+        begin = offset + 30 + n + extra
+        end = begin + packed
+        if ((lf, lm) != (flags, method) or end > directory or len(raw) != n
+                or raw != data[offset+30:offset+30+n]
+                or (not flags & 8 and (lc, lp, ls) != (crc, packed, length))):
+            limits.append("تخطّينا عناصر تختلف ترويساتها عن دليل الأرشيف.")
+            continue
+        previous_end = end
+        remaining -= length
+        content = data[begin:end]
+        if method == 8:
+            try:
+                stream = zlib.decompressobj(-15)
+                # سقف فعلي على الناتج حتى لو كذبت بيانات الحجم. لا نستدعي flush.
+                content = stream.decompress(content, length + 1)
+                if not stream.eof or stream.unused_data or stream.unconsumed_tail:
+                    raise ValueError
+            except (ValueError, zlib.error):
+                limits.append("تخطّينا عناصر ببيانات ضغط غير صالحة أو حجم غير مطابق.")
+                continue
+        if len(content) != length or binascii.crc32(content) != crc:
+            limits.append("تخطّينا عناصر لم تجتز مطابقة الحجم أو التحقّق من سلامة البيانات.")
+            continue
+        checked += 1
+        if eicar_test(content):
+            strong.append("رصدنا داخل الأرشيف علامة EICAR الاختبارية، وهي عيّنة لاختبار الحماية.")
+            continue
+        member_hashes.append(hashlib.sha256(content).hexdigest())
+        if not content:
+            continue
+        filename = raw.decode("utf-8" if flags & 0x800 else "latin1", "replace")
+        path = filename.replace(chr(92), "/")
+        if path.startswith("/") or ".." in path.split("/") or (len(path)>1 and path[1]==":"):
+            warnings.append("يتضمّن الأرشيف مسارًا غير آمن للاستخراج. تجنب فك الضغط.")
+        if re.search(r"[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]",filename):
+            warnings.append("اسم عنصر داخل الأرشيف يتضمّن محارف خفية.")
+        high, caution, partial = inspect_content(filename, content)
+        strong.extend("داخل الأرشيف • " + item for item in high)
+        warnings.extend("داخل الأرشيف • " + item for item in caution)
+        if partial:
+            limits.append("لبعض العناصر حدود فحص إضافية. لم نفكّ الأرشيفات المتداخلة.")
+    if len(entries) > 32:
+        limits.append("اقتصر فحص المحتوى على أول ٣٢ ملفًا في الأرشيف.")
+    limits.insert(0, f"فحصنا محتوى {checked} من {len(entries)} ملفًا داخل ZIP في الذاكرة، دون تشغيلها.")
+    return tuple(list(dict.fromkeys(items)) for items in (strong, warnings, limits, member_hashes))
+
+
+def url_keys(value):
+    """مفتاح محلي للمسار مع الاستعلام، ثم المسار وحده إن كان محددًا."""
+    from urllib.parse import quote, urlsplit
+    import re
+    try:
+        p = urlsplit(value)
+        if p.scheme not in ("http", "https") or not p.hostname:
+            return []
+        host = p.hostname.rstrip(".").encode("idna").decode("ascii").lower()
+        if ":" in host:
+            host = "[" + host + "]"
+        if p.port and p.port != (443 if p.scheme == 'https' else 80):
+            host += ":" + str(p.port)
+        def canonical(part):
+            part = quote(part, safe="/:@!$&'()*+,;=-._~%?[]")
+            def normalize(m):
+                c = chr(int(m[1], 16))
+                return c if c.isascii() and (c.isalnum() or c in "-._~") else m[0].upper()
+            return re.sub(r"%([0-9a-fA-F]{2})", normalize, part)
+        base = p.scheme + "://" + host + canonical(p.path or "/")
+        return [base + "?" + canonical(p.query)] + ([base] if p.path not in ("","/") else []) if p.query else [base]
+    except (UnicodeError, ValueError):
+        return []
+
+
+
+EICAR_SHA = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
+
+
+def eicar_test(data):
+    return (68 <= len(data) <= 128 and not data[68:].strip(b" \t\n\r\x1a")
+            and hashlib.sha256(data[:68]).hexdigest() == EICAR_SHA)
+
+
+def deep_file(name, data, complete, signs, facts):
+    if re.search(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]",name):
+        signs.append("يتضمّن اسم الملف محارف خفية قد تغيّر شكل الاسم أو اتجاه الامتداد.")
+    if not complete:
+        signs.append("الفحص جزئي لحجم الملف. حسبنا بصمته كاملة ولم نحلل كل المحتوى.")
+    if not data:
+        raise ValueError("الملف فارغ.")
+    strong, warnings, limits = inspect_content(name, data, complete)
+    signs.extend(warnings)
+    facts.extend(limits)
+    members = []
+    if complete:
+        critical, alerts, notes, members = inspect_archive(data)
+        strong.extend(critical)
+        signs.extend(alerts)
+        facts.extend(notes)
+        if any(x.startswith(('لم تُفحص','تخطّينا','تعذّر','اقتصر','لبعض العناصر')) for x in notes):
+            signs.append("فحص الأرشيف غير مكتمل. راجع القيود في التقرير قبل استخدامه.")
+    if complete and eicar_test(data):
+        strong.append("تعرّف الفحص على علامة EICAR المعيارية لاختبار الحماية.")
+    return strong, members
+
+
+import re,math
+def zone12(host):
+    a=host.lower().removeprefix("www.").strip(".").split(".")
+    if len(a)<2:return host,host,''
+    n=3 if len(a)>2 and len(a[-1])==2 and a[-2] in ('com','gov','net','edu','co','org','ac','gob','ne','or','go') else 2
+    return '.'.join(a[-n:]),a[-n],'.'.join(a[1-n:])
+def trigrams12(label):
+    v=re.sub('[^a-z]+','',label)
+    return [(ord(v[i])-97)*676+(ord(v[i+1])-97)*26+ord(v[i+2])-97 for i in range(len(v)-2)]
+def domain_features12(host,weights,ends):
+    h=host.removeprefix('www.')
+    root,word,tld=zone12(h)
+    parts=h.split('.')
+    digits=sum(c.isdigit() for c in word)
+    n=max(len(word),1)
+    a=[weights[i] for i in trigrams12(word)]
+    tokens=re.findall('[a-z]+',word)
+    return [
+     1., min(30,n)/10, min(digits,6), min(word.count('-'),3), int(digits>=3 and digits<n), int(n>=23), int(n<5),
+     min(len(h)-len(root),24)/10,min(max(0,h.count('.')-root.count('.')),3),
+     int(any(len(p)>=24 for p in parts[:-2])),
+     digits/n, min(len(re.findall('[0-9][a-z]|[a-z][0-9]',word)),5),
+     sum(a)/max(3,len(a)), sum(v>0.55 for v in a)/max(len(a),5),
+     min(1.6,max(-1.6,ends.get(tld,0))),
+     int(bool(re.search(r'(?:log[i1]n|sign[i1]n|secured?|verif|authent|unlock|confirm|tracking|validat|recovery|rewards|support|wallet|claim|update|account|airdrop|webmail|password|billing)',word))),
+     int(bool(re.search(r'[bcdfghjklmnpqrstvwxz]{6}',word))),int(bool(re.search(r'(.)\1{2}',word))),
+     int(any(x in tokens for x in ['online','service','cloud','user','help','web','info','center','app','pay','check'])),
+     int(bool(re.match('[0-9]',word))),int(bool(re.match('.*[0-9]$',word))),
+     int('xn--' in h)]
+
+
+import base64
+_T12=[(v-100)/50 for v in base64.b64decode("mqaJpaWfiZOAnYp7gW2fjZ9qeYGNuJOflqRmZZmtZqKflGWWlGebi2mPn2dajHmfj59rrmmhnaN1roRZeZpwcYOAaoJ9Z35kV5eYomOjZXh+h2mdj5Belpe8fXR5jpxwfHF5aW+ZZ4ifx5GSs7SElJGjm1OddXmJn359g4B4oomdqYSok6ZvhY2ZYZOTYX6Ca5SjaJFVg6OonJafT4tyimWUfchpo5Rghm5Xi6OJiZ1fppKfiJ9lj4+MgpCYonWYooyPd2qhjoiLj3yWhp+alpekZ3CWhXiScpNybJFfnYyiXHFqkomQm52PkZyQlHiZn5+YoqiZkpRhmJ+impmFn5ycnKN1o6qGZpSXk4OfiIqqlWqhn5iPhoGLnZ+Kn2ZYYk5gbGVmZ4BXWlx8YGmdZltVfWlqnGx6dFWnjl+BfX1hm5OASpRiXpx8YYBdnYacdrB2ZWdOblR0gWB5cHFuZ19+mmVlXnOHeqtydaScobOpkaSZlauSqo98nJmjepmmyJ+smamljH6IjGKRkkyAmr16fo5vgJ99dnJ7n5imeJyjnJyfqaOfo7Gfo5yWmZ+fqKulmXmmrJ+fn3NdSlNqd3F0XnleQ1VbXmiJU2FWhV92fz2Kem1UhXuGdGxjh4GDfIpeZniWYFl5kGe2b45sflmQb3+FSVmQjllqmG2QqFNgYnR2epNufZWAaWWKjGWMhYt5WHlbpZuWWlZ3nIiHabSWZZOdjFqmnJReo4iqkJ1qqJ+JlI+WiZachp9ghYiQe4J4hW+Rc3uLbmCTnHR6dJifkp+Ln32TjpyRqpOagKOcnZudmJCjmJ2Br6OXlJWfeW94f3Bzi3mFnI95f5Z7kJxvV1uFknafop95l52NZ5mimEejloisnZuYnJqYmpiLnK6PSoVqcXyhpn97fYaIX4BuoZGZWn9ngpKYsGWLjKWrr2u1k59on5xtpatyqX+NhJGXmpyfhZyWnZvBrqqQmYyfo5KajJ22n4SHiYmfo5+jo56ovbKcsqujnqOco5OjiZqfiJiao6ajo6OjTYhphmSlj4aekYReinGVn5xMhYuTho6HX4emtK+wqrWjpoujn5+TnIymn5KanJyfo5/In5ifjpado6Opmp+cn5+sj6WjpJCfmpyco5qmmZ+WmZSco5ySn5yZn5atnJ+flKaWn6OjqZ9qYnaLd492gpV4YXiNcledll96fp+SnKKTg6e2lJx4n5yfo5yjn5mfk6Ojn6OfmZyfo6ajmqOTnKOcnKORppGRn5yTqaOfpp+jn5mjmZ+gn6acYqO2n1eUo7uco3WmrKaan1ecn6N3n52lmpmOn6acl6OfmaOjk6usloemmJmPn6mji6mcn3qjo5+TprmirJ+ms6Ock5yco6Ofn59wdWtnco2Uhn2agXGAaFWJplpha0+XXnB/l5SZqJapn5+fiaOjn5WfmZyfn5mTnKOfo5+mo5yfn5+fppycn5+co6OfnKOZn6OTn6Ofn59RpoqdY6alnFKjn5mcl16fn5+ln2acppxznH6OhotmlpeTnZmZl5OXbqWjnYp2oqaanJSfjqOiqZ2WqZCRo6OPuJZ+k5yPk6ain5mjo5+deHN0h5aBn3iZhXKGY4mllD9dcpapppeSjJacn5mmo6Oflamcn5+cmaafo5+cn5aZo5+jjJ+Un4mcnKOYn5+fn5mpmaOWmZyfnJ+frKOfnJ+fn5+jn5+jo5mfo6ajn5+fn6ajn6Ofn4mIe36mjIWTlY6Uem2Jipyjc3x0lpCPn5OWnJyfo6afo6acn5+mn5+jnJ+fnJ+Zo5+jo6OCYYtpm35gdoG7mk5sSp9fmmFSXnxzhJyIio6klp+Ns5SWdp+fjpCRd5yfinGLhpmZnJmjZKKAp5KpnG9jmaiCjZCOkJ96fpJ3nJKmpayBqKO2ibqjkH+fmZeXyHOdn4mNk5qcmZypnHKWfXKQe4CNfI20Z21adGilYYVvkpR7i4uim66sr5a6mZyBn5mHi6OCnZyCmpmQnJ+jnJ98loyfkKKfk4iZn5qHmYeWn3mAnISfnJ+fo1xrcX1afHB8SpiCbHB2UWiPW2hXWpthn32RcXRzb0Bjh5OJhchYglV4Yp1Taj2IeJmfn6OVnJmpgpyjn5ypmZ+fo4qoo5+appCfn5+fo3F/dXpZeolkh5WObn16dHafb3J8lod3pm6fWZ+imUqcmZ92n6OlmqaMn5+fl5psmZmpmp9xloqugZGYlHyWnJSWlnqUn5p9kHufo5ymn3eUkKJfnZqiiZyZk5OUp5afkZCrnJycnJOZVX5vbIRqeHqssJNnfHRpXZFZZUpPbYOIhYZynIyQlZaZiI6ZloiXlHSQn3V2n4efpqOpnJyfmZyfnJ+fnKafo6mco5+fnJyfgZ+pn6OfVZmUmmSflpZTnJyWhpRskKaRj5RhnZajkp93kXZ9iIqahneclJ2cgWNrmZN6c3eXgKOSsGyYko6ShYuTYp+feXqLYHece2ifVYWJopmpjW+Ij32PkJFkn5RRioOYbqOObGWRkZ+flpl/pp+fnZmfmYefmZyfnJCfn6OVn5yZn6Ojo3yjlpl6n5+XhJ+flqOmf6mjlpqcmZ+jn5+fn5+ZnKafo5+jn5+jnJ+fnKOjppyfqZ+mn6mJjj6PmoWQkJaOl5F9h6Jmn46Ogpyuh5yjn5emn5x0o6mfo6Oco6OamaajnKajo6afn5mfnX+CkpaYdnhXpIdqXVqxlpNqgn2EYnKiS4dqsre1dq2WrH+fmWycn2mco23In22flqN+nGaxo6ibpJxnbqaccY+WYIWfaZ2db52Wppqfj66fs2KznHlPqaZ2j8iAo6aZmpSan5aci6NscWNzeoVofoCHgGFuZnRmkVVlanqCaYOGjo3GsKuct6uaequffJacZJ+ff6WcbJ+ZmZyfa5yRq16mppx4n6ODn5aImZ9yn59upp+jnaNro5mabZafnGajnMian1+fppCPo36clp+Xn1OMYopdiHGipJCOgINlSXuicl1fdXSVin+Nd6OZr3ijnJyanJ+ZqJ94n6OWlpaYn6afnJ+Bx5apgqOcpnqfnKmmmJSfn4ednJecn6Ofn1amlp9go5+fh5+cxayWjJmfpbCihaOmo3yfV6WQpW2flp+Ho6yci59omZ+flpBrnJmfo5l3nJ+fZ5+fln2WnJ+sn3Kco6PIo5afnKOTmYqXhIyQcG+ElaSKbX9eW3GccHx6b3eSdoeVZ6mXn3mWnIiUn598l6Njlp9whJqCpqOjn6ajo5+fn6Ofo5+fn6Ofn5+fo6Ocn4+fn5+jo22MkZBWmqildpqMn5SfgJifnZqXZqKWnH6fgnFQgoyGgniGkpJ7fXhUcZOXjlp2knWcnalpmZOie5OdV3OWn5yfomCin22bn4l6j5OTn4NvcYaDkI6dlJ98in9rpH+cZWt/kZSTkaOWZaWlhWOfo5lso5+fqZ95n5+upZyZo5+cn6lEn5OceJyfnVKmn5+jnGWmo4qin5+fo6afpqOdnJ+fnJ+fmZ+fnKOcxpafnJycpp+cpqOfhIuCmImOe5+NlJiKgaaMkKmPdYWuqHasprSUnKmfk5+jn4Gfn5mcn5Cfn6OpnJefmaacqaiJY1yfgGeEdYlnW4Fdj3iWT1ZIVGt8o5yRgpGoom6klrl3mpW8oaJon59fmJl7ppSjdpxolnWfb5iRa16ZeIOLolqSnHKUY5eXlZ9tnXxvZ2FlgmdvZ4+FjnqGbnCfaHZxb4NlioSNiJ9ncYt/kHaKiFZZfVSKZpBic15+hYaJmIJxsY2ua2yfkH+fnGCSlFaXo2yLkGmmk5aXn1eTkJpVomyYVpyff5t0apyja5iMmJmZo4ipapacmGujo5Zgn5yZiZNqppZ+nZV3n5+jlJ+Kh3J8iHheipWKgmxvUpWLo5pqbpufoqqikHScjpNipqOmn5+jn5ymYJ+jmZefZ5yfo5+jf5uLjWyYkYdnl3pvqnJvmaZ/e3CKppSji45bY11PW3Bcdl9wZGNrbnt7mVBXXH9ZbZ9nil5mkJ5mjZWTc5SMl22ZXXOmmW+KUqWMo2yjbFxZdFppZmxtampubk1ha49aW2V/aladhHuEgYKAnU5pj5ifhFtxZJ1VplR/dXGZjZqcl26QeodXmZNOZ5maVoidYXCcbG5haZaanKmjqqOfn5yjpp+jn5+mnJ+Wn6OjppxmnKOfo6NbVFpxYmFRblZ4W1hmWWVkllhaZJCnXpphjnFsZV9vb5ppXHV7fmlxYGp5d2tedIKdmZ2LgYRzmWSQeXZinZd7e4FlhJ1LZVeVfHmiUXOnhX62loyAo6ypfogrdKWIn0p4Z6OScpSfn22dnaJin4+ZVJycq5WQbZ2fepSbiJyfn4mcb316m1aBj4RLh4yEa5dWg5l8RHWdlZOmdZNUloafgoebjXaUpoGFn49kn5OMcoqUopipnHlqanZqn7JxjXmLeHdqanimdW2DmIx4n6ajiKWal3yflqpxma+pj6V3lJ+dn5CSn5+flZiecXSUq6mXklKjjmdYbJ2XlWZxsIKEkIZ4koywv7qjrKOckKacmZ+ZhZ+jh6mZh5ycn5mfi52fqKy0k2yLo5x+n5N3nKOOkpRun5+fn5+yp6mwf8efn4Kfn5ycmoefn6K3mY6fpqOjnHWhZ195qJONgpqcWXFng3+cbUl0hpt9iZCdb7GjtHKxlJSEmZ+GhJdsn59ygYqanJSji6aEnJyjjaOmjaWfpoicn5Cmn4OorJmmo5+fpm6mnJ+GtZ+ck5+mo5yjg5+co42ZmZ+fo5+jaIiTi0qPbqOYiZFvinaGpJxzbm6Zh6WulaSJn5+fnaafqZyjpqOjrH2fo5+fqaKjmZ+jnIyfn5+LnJ+ciZ+co5yfmaOcn5yjmZycpqOfZ5+inFuZnJx0nJymmalMn6OWpqNfpZyfbJ9rk4qZepyWmXifn6mQnIKcn5+LkXCcnJ+To3WXlqmGo5+flpmjnKOcf5mfn5Ofmp+Zn5mclYxmhouci5+No5JnnVxNjqNYdmpFn4V1lpBznJaclJ+flIejo4aQmYSjo5CUo5Wmn5+mn5mjn5+fo5+fn6OfnJ+sn5+jnKOfnKOfn5+jU5qfqXqco6NinJ+fo6NvxJ+mmJ9oo6OflJ+ZiYOympeWioKmmoqInIl+nKqcd4qjl6OZn4OPepVzj6JVgKOfmJergbKmkICCipR2o3Sfpp+Yl32fcaOohYRsh2aflpxadGGco8ifn5WfqZajlJyZn5Cfn5+ZpqOfn5+mn5+fnJ+jnIGfo5GAn5+UiKafn6OfgJajk5ejpqOcn5yfnJafnJyfpp+fpqacpp+fk6OZmaOmn5+so5+xppCWo5mmpqWfn6KZnI6jn5+ayKyfo5+cn5yfn6Ofn5+fo5+jn6Ofn5yfn5+cmZ+jo5+je32BgXSBdp9wn4pSXFSahKZRa4B+g4KfhC13mZOtgJ+co3imnIWcln6Zn3qTi32cpp9wn22fjqN2lpx5g6aclZCWdpmch5acmKOjn5ajeraan3isnKaJn6OWnKODmaOiqJ+fmaOfn59kcHhraXZ5dIuHgGNuWT52o2RiaXuEboeJioOfmamPnKOmgqOcl5mmepyfiJ2jm6Ofn6OjbpqTmWmpq6NmnKZ6jpyMo6OHh6V9n6afl59zh4SLj4+imruapoWXjn6Jn5uTSpiagZy0pnJ/ZZN1dImvvZqRZYx4Tpaff3Bxv26jlJyamJ+co4emn6yoo5ycpp+Sn5+mkKmKn6Ofpp+Xo6Ocl5yfk3ufqaamkY6cppyfo5+co5+Wpk6jl5l3nJ+cXaOppaacZ6OjnJqZkpmjo4icbp2YnH6jo5yOn5+jn5x3nJ+ajpp2lpmxf59ghX6TXZSNkH6UpYmUnHGPn5RSh4Wjip+cmX5zgIN3aHaSi5aSWHZtiXufbn9umnp7ppCWg5mvl3uWnJV8nJ99qZx4k5+EhaainKOcnKafnJ+fo6Ojo5yjn6Ofo6Ofn5+fn5Cfn5+fn1CmlKNQrpmfZpyfo5asc5eflq6fhJ+fn3mZf3hphpt4lIx7kZCRg6p9wJyQiWaNl3ajl5+Zo5KfhpSmb4Gjn5+cmVKmn4GaqKSTn5ymnGmalZpampScQouXgpaNpZOfnGSsn6mcn3GjlKOfn5qfo6OMn5yfqZ+Zpp+ZpqOco5yfnJ99mZafhaaflGyfppmjqZ2cn4ufmZ+fn5+cn6Ofn6Ojn6OfsKOmn5+fo52mo5+mn6Ofo6Ofhpd/mo6CnJ+En5yJeIKJh5+WjJCimZefnJmco5+jmamfspmmo6mfo4Wmo6OcnKafpqOmn45zdIRae3medZV1Y0VujKClVoJyXGdVsY6Cdpyan4CZnKmWpp+Hn598n59/o6Nsn6ajmp9llpCigZmUcnijn4WRn22SnIqfkI2cpqOUn3+in656nJajcpymn5mplI6foo6dnaacn5+fSU9iW1RUW2Fmcm1lVFdeVIlaR1VcZluffIp6n5avkZ+fuHyjo4WZn2KZppeio4ifn5yjn4GmnKaWo5+iyJymk5amnZyjgqOciZ+mo5+jhJ+LpnqfnJ93q6mcnKN5nJ+jkJ+Qn6OfnJx0fVGYdnlTmJyQeUxnVWFskmU+SpVOi5yioX2mo6Z6o5+pn6acpp+mhqOfo5+jn6OfpqajepaWo4CjlpmCo6Ofq4mPsJ+WmpmZn5mjo59mlpOpc6afn2mmo5mfqXSio5+VnZepnKN0n2ycmZGAnJype5ajo5OdcZyjn5uob5mcn5Kjg5GKpWOnpZKBkpeQho52kqOXcZaUn5SpiqaEinBtamNxlHGsfVViaVJ1o1mrX02BX5aUmX2UhaaamZ+GmJyjh4KjcpyjkYWWh6OZn5+fo5+fo6afn5+jn5+fn5ycn6Ojpp+Io6Ofn59qkoyFcJ+clVuZlqOXnFyUo5yVmoiWo6OZn5CJWZCBgp99hJyin4qbgH6ZmZZ3d6OdppOfjH6Ag2d/i25gnJ99dYNYgaN+W4uLhYCfdpyYiZxse4txn6mciW5iWqeVo1V0apyZk5+kq4yfppyNnKajep+fo5+cn6Ofo5+ZqZyfo6OfX5+dn2Ccn5SPn6Ofo5x0nKOPn6Ocn5+fnJ+jnKOfn5yjtKOmo5+jn6Ofn5+fo6afo6Ofn42Vl3+dmpGXpZ+fmIeXjH6fk3B+lJ+cppypn5+jn5yfn5+ZnJ+jsJ+QnJ+co6OjnJyjo59zb21+fWhvcnpxlWlYXaCIklB1X4SAfaKdloxbiIpkjJyNeJCZY5+JfpyfPIOYdaain6WfXVdYdIRobFFygF1nYnhjb6OGV01yjmmZZodngYNrYY1io2mTmnOKgYh9o4deiJWdipyCk3F4a2KBYmqIo49wQXNoiXaWYlRVcHJajZSFeZaVo0tRpZmMo5mDjJxqj6OKg2JsnJ+ZsZ9njnmFZ59tTXaWmXZ4TIKXo3BkkoCZiJyXlIejppmJmp+fhp+WnaWSjZachJqamZ+cn6KfgZqKmLCalJ+fn4Wif4qkpaO8h4Scn6ampq5glpKYb52mmY2WeI+MdnGWn5yFlo2Wo5+mpnGaqMhiiJqUZaxqj4qMb5KfiouAipefn5WZbHGQVHNzb5ZiimlNTYRxhamGd1ecfVijT5xWX4KQVYWRmHGZpo1rg2hrn4Z1mHOUh6OYo2mMY19bbmGOcYdvaGlbYIKYYV9kbHV/knqBen1rZZyVdZOFkJRwbWGUfpxTY2RjiWGan52PjomLeZSGbIKTl3KIkGtfpnddfYillK+QiZ+UmZ+jnJ+pq6Ojn5mpo5+fmZacVJ+jo5+fnXBLa152bJN7kmxQi4lvUIuEaXmFgXqcdZ2Bal9kanaKS0yRY0VPg25mnWBgT4WMjKWEk2JyWIRtdn9NTYqId2RmanCQdWNSVoByk1tkn6uXpJafo5+fn5maXoKxmKO1Z8icn6OjpqNsmZ+UZJOTnGGQmZqZkX2Qo4mRjqman6OInH2pn5+Cn5+cjZ+fmZmjk5ajnJajnJ+Wo5+vlpqfh32UnZyXnKaMmqN+lZ+UmoKno5epn598pp2mrqalmbOfo6OdnJKfn5amnJqZn5yfn4GXjJpnnJCklpyunauRcJqfl5KMkLacnKV2m4BjdoyahZtzk4WKVWujeZNze6WafIqFeVqfppmfkK+jlqisn6WjppyWn5qlqZajn6Osn46fk5mUn5+Uk5+Wj5ackI+fj5mUlpmfn6OfoqaZn5WmpqaPo6aZn6mfnJ+Zl5+mn5qjo5yKpVaDj2+al5+fmYKaWKmWpoF6f5GLKJyflp2fnKOfn6+jo6yOnJ+plKOfnJyfnJ+fn5+fn5+fo6Ocppyjo6yfn5+fn5+Vn6ajn6afo6OUppOvmaOvrJapn6Ojn5Gcn6OanKimn6Ofo7GTkpaxlpecqZyfoXKVp5yfipeeuJCjrJ+an5+cppacnJmcqaacn6OjnKOfnJ+jn5mftqOfnJycl5+jmZqjpqOcnK6jo5+Qn5+cnJ+fqaKfn5mUn5+jj5+fmp+cn5OfmZ+pnJ+fo5+jipCRqZCfo5+anJ+cn6OZnKaXlp+jn5+ppqaUn6OjkqOcqZmfppCfmZymn5ycmZafmZ+WqXiCe49pmotcj5SQcppVm5ecaGqaKYqmnGSjlJ+So4efnJepo6Oan5HIwqORpZmjn5mco6Ojn5+fn5+jo5+fn6Ofo5+fn6Ojo5+jpp+jn5+cnKaQn6OZlqOfnJyfmqafnKmfpaOjn5+fmpySopKZmaeQn4ujj5+dhqaMj5CZnJOjnJ+ZopyrjJ+fnJ+jqZ+cnJ+fo5mmn5yfo5ymn4ODn3CQk36WgpmOa4dno42fgGSUn5CZn6aZk5yfn5ajn5+Zo6OfmZ+fn5+fnKOfo6Ofn5yfn5+jyJmfmZyjn6OfmZeco6ajn6Ofn6OfnJ+fpqOjn5+jn7afn5+co5+fn5+jpqOmn6amo5+fpp+fn5+mo5+Zn6OWmZ+fn5+rnJ+ptKymn6amo5yfo6Ofpqmfn6afn6Ofn6Ofn5+jo3hujHqDmH9+aoyPeW1mnXecb3lig4qNnHSLjaajnImcqZmDlqaVq690nKOIpp+On6Opn5+CloKajqOZjX+mn3+ZmYGcn5eTmoufnKmZmY2cn5yjlqajhpyfo5ydlZ+chJmcmqOfo5+fgX97lHSKeYlnn45dcGZ+XJxTdW1pd4GUX6WCnJqmepmjqYGjnIuXn3Cjn5OmrIifn5ycn36cmZ+Oo5+claajl6OZkJyfhZyck5+cpqOmfpyfn32fn6OGn5+Zo5yCnJmZlp+JnKmjpp+Jj39Ia5CCjo6VjWNxZ4qCnHmCYZGIhZSVloSmo6aDn5+xn6mfn5+flJ+jnKOflp+fo5yjeJmco3mco59opp+cqZ+DpqaWo6Oin5mjop9qmZaZbZ+fpm+on6Ofo3yjn5monJ+ppp9Tn3Cjppqbo5yjnZ+fo5+leZ+cnKifd6OWn66fdJmcnG6cn6ltjJmcn6NTmZ+imaWXlJmfjaOIjHZ3f21+cpuQinZrZneJo3Z1dIKih5+YloaZqZ+PpqaLiJ+fhKWfjqOfjZ2fiaOjn5yjn5+cn5+fn6Ojo5+jpqOjn5+fn5+lo6Ofpp9nkJyfepmfnFufmZyfn3Gfo5+XnH2fn5ybrImLdI+gk4d2iZ2ikHideYefpZ53qIqQo6afhpSQn4CmpnaQpqOcnZl4nKN8mZmHkqOdk5+kjZqBip+cnZaZlGJ9iZaeo3R+l4yak6aqn32ZpqOLppyfi5+ZnJ+fppyfnJmZn6Ofn6OjfJyfpoWfo5d2o5yjo591nJ+Xn6Ojn6afn5+jo6Ofo5+fn6afn5yjnJ+jpp+cn5+fo6afn3iXjouNl5iIo5+ZfoOFa4WfkIGVjZCEo6OWnJmfppafnJ+jn5+fo5yPnJ+jn6yfn5+pn5+EVmVtkHKdfG6NXnBcS6F4wF9Tb1VfVIVgam2in59eo6Omap+pc5yjXJ+fhJScd5ycpoOfY6iYmXmWl2RombOOjplyl59ui5x2n5+fl5xec2CXYHB0bmuUlVtwcWVrmWlYaHmRYZydqVZjY25kaWJ1YIVpdmhkSmOGWFd2bWZdXVKOe5d0mnCalpJ0n6OCi5Zkjpl1iod9nJmZn6NfipafYpyfrHKjnJKjn3Sjn22co3Wmn6OfnHGpnJxxn6Ojaaamn5+cb6OfmZ+fe6acn5GjVT9kh3BLVZGUgYJyYmVeVYDIVkyOcJWQpnp+q5yfh5+fnJCfn5+cnHqfn5mZnIWZo6Omn3uTlZd0mp+SZq2ah5KDfY6fjHWEmJyQrJyfYH93hlR2cGpNnY/Cbntge6x+WZJ/nXymU6JnjHuXb2STkXqan5aJhmeJn5Ffl2qZlJ+bmYGjlZ9qr6KZj5+lnJmmk52mn5ORm5+Qo4ectGh0jHxecYV/hYyHZVdjf6dLYmaIV1yUbZdwnLSle5aaaHKcpoain3ufo3COin2fkKOcnKmfn5+fn5+jn5+fnJ+jpp+fo5+fiJ+jn5+mkp+OnGOmk5R2nKOcqZprn6OcpqWJo6acP5x1gmx9eoOGcXmTmpB4iFpymYeTXJKOeaOCnHiIiZ1mkJpceZSRl36ZWJejdnWdRH6Jl3eLm25+fFuGbJSXl36uV2mYi5+BbHeiiaZ6ppJwn5ajb6acn2ujn6aaqXqdn6OdnJafnKajmWicn593o5+IZ5+cn5yfXZ+ml5+flpafn5yjpqOfnKOfo6Omn6aZpqOjnJ+fnJyjnJ+jnJ9+bWJnfX58YW2LgG5iUnV3o1VgdYmGapmdnb2On6OAo5+dj6afnJmjjJ+fn6afn6OfpqaZfnxrXH93MW2ZfmNhWGiZYJ1bdltte4x+ZpVkpp2fSMWaonCmmWSdmXuinGpymHKcnJ+QmWiuZ4CPk3J5g5+De5SFoo6ZgYOsrpqMo5+jgJ2iqY+fnZqJo5mZpaWOi5+XnZmdpqOfo6NbenpeeHlui3KPg4hdbn5vmlBLb76TgHWFi3qah5ZrnImWlKackY6cYp+jiJSfjKOcn5afgJyZpoyUppydn5mklpyOk5+QmqOIo8imo59/n5Ccg5+fnIifmZOZpnWUnJqTn5Sco5+jnGeYZmxdgXKVlH6HWod0f5SqfFpdh6KJf4qUkK6jn5WcqZ+pn6mflKOPmZ+jnKyQnKOfrJ+Un5ypgqafn5uvrJyjnJ2jo6Omn5SjnJ+fn4+Wn5pwmZmZhZymnJ2jgaijnIyik5+cnKmmY6mjn2SUlp9en5+JkLRvmp+WjqeIlp+ja5+Vo7WXdpafj22cnJO2s6KvppykqrWjo5+To4uMZWVzdIyJfnl8cllUa4iZV3ZaR2WKn42LYbOSi1+Jg2djnJJqg5p0qpmNaW1vmZqfi6Opn5+fn5ycn5yfo5+po5+cn5+mnIqfn6OfqY6oeJ9wn5yddZ+mi5Sigp+flIObjaOZo5+mfnt3hJGBjYyAlJmNg5iGiJmUkm6RnZiclaOLnZWvg5+ccpWco4+Uloeln3aMkJiTlKmfqZ+fkIV0sZOXrZOXfoB6pZ+fYSSGmpycmZdllqOSmZqfnKaTn5+fpp+amZ+fmaajlqafn5+CnJaZdKajmYijnJ+jnKqco5Sfo5+ZmZ+jn5yfo5+mqZyjo6Ocn62fn5+fn6Ofo6Ojo6OfjYNnnImGloTIkYuDiYJ9kKl+cnydjZamn6KXnKaclpyfnJqfnKOjqau2o6Ojpq6Zpp+fn5d4XFigcYNoeYl0TG1unHqVX29QYXp4kpCBgqKDommWpZ95nJ+OmpdukaN1oqJYppafhKZxgIKFVpeXY16cn3yMnWeNn3h2cXufnJlwllxaTHRjWVRbXm52WF6QZFqaakRNanFvmXWNaot2eHdwZnN5b3Z7XWN4c49gXXVwa01+X3xfn3uvU4upmXymn26FnGuXn22YyGucpqacn2Frbn9dcXNqZpF8Y3JzbHGQW15bbIJtvJufcp+anWqjrJFrn5ujipprnZmajqWTo6OjnZ9TeGKOYWZsgqOMd4RlaXJyeZhbZ4paf3SdoGymnJ9knKOZkKapn5yjYZ+fnIWriZ+co6yfdIyVnWZ0kJNvkZR3f39ydqmHf5man5iZbaNenZ+ZVKaWnHKfpq2Zn7CMn62QsHWWpp+MpmaaiZxqo6aMf5+Wn6Kfa4qcjp2mcZyfpoqfVJaTkWynmp9Nj7Cdk7t2k6OQdIySlKKjZI52bW2he097en2igm1WbWycnExfZG53Y5F6jHiji5F1lpdujZ+jdK+fdK+jdp2PfZ+fo5mfmZyjo5+jn5+lo6OjqaOjo5+fo6lyn5+fpp9ulp+fV5afmWeco5yOpnKco5+Ln5KWmZ9en3dbWo52d4huW3huZ1+RWGaKloZgg39spoefXIBsg2V/e1BhhoN+aXxsipZba4VngWyQJ4qPmXSbboaMo5CWhJRsjI+cn3l7eJaWlnqTlmGcn5ltrp+fZZ+flp+cj6Wjlp2dn5ycppafZJ+Ro2aWnIFin5mmnJxjnJ91nJean5+flp+mn6yZnJmjpp2fn5+cn5aan5yvpp+cn5afo3p1WIiih5N9iJCXdIGadoqje3dvqY6Sn5mffpSUn3CRnKR1n6OWmp96maOfnKWTnJqjkqaTnXeEnYmId5CcZ2p+f5+Eo3hPd52UlJSfonB4l5pqkJOYhYKZhKmfYaiZgk+ff5mfmYeZaZ9ejW2TnGNOnFyBkpKJjZ9ipo17mZajlp9edmVoaHx1hWiKonxxfXeLo3Bfc3eTaJ+Dn5+Gl3yViY2QipN3dHhkj4ifd3xfsZKlmZGddVdQZ3V7Y2SAgYVbT21rVZZ9V3SFh16flJZkg4CYcpplk5Cfpr+JdHmNpkyjjHOcjZlOlnWamZqGn6aUZ5mfgYhhf5acg4+fl6Ofn5mflppqhIeaiaaappduiZCft6NwZomjlJyIrJqBo6OcYKOmo5mfnKOcmYi3n5+Wn42fo6Oxn311g5OAjZGTbZGJbZSBXJKceVyKc5yAo2WjbHl9X3NRjY1ammNSjXJaip+NTHKAhIWjVoVqYYmBXV27fWSamoF2mHNqo452cIatwqN7pVNoW0hoZnNgaWVidHB4YGF9a2hlgGFekF+En4+ITZV8vJCLlVRdX3G5aa9Wc06WdZqclpJnj398YoaGYHWdgmaJlHJwq3h5fX6kn6N9mqmfn5+mn5+fr5+co5+vn6mjnKOjc5+mn5+fXGlcTl1rVWhNhGFKdFRbeIpsWGBDh3eSMpdmll2kanaCj3GdhIFtiIpoio5UkIiDjZmApWxff45rm5lZZY6Uao2aXpecg1c6gZB9qLCKlYZxpoqTVZVmnYNjkkSffpJPVEufsHSPyJ15mZqZW5+WmWCmpZOWm5Oipo+JmJ2ao5+Jn2RtcnZcgYJ7a4iSUH1qe3mpfHxsmJmIyJealJF6i41smoyMn5yNn5p+mKOXjI2ilJSNyJ9klHV1kIqampacmYOAinGamZhtjqmfmZ+fkXycnJiNn5mmj6Ojk5aXfpyfn6OjlJymo46TlH1zhpyUe4lrmJhieoSZWpdpaFdYdG+qsJWQmZamop+jpqWfmZSZo3qcn5qInIyjn5ySnH+VgpSpkpZ/kZ+jqJqagIymiIeQjJyUnJmfyJaUppSOn6OFo6aWpa6akJ9/naafnJyFnKNPj2Rii4CAnYaOiVuFSGCCj2VvV3uKnZPIh4GfnZyAn6mfmKOZhZajfZafn7uZlqOfo6affJ+Wo5epnImUn6aWlJ+KlZ+Po5+an5afnKNwj4SXTpyRnEqfmY+chVyNmYiUmoycn5lGmWSdaINenYKaopZ6bYRoiYuQVnVhro6ac5eAlKyfnJafo5+fo5+fn5yJo6OcmqOXo6Ofn5+Tn6Ojl6uTo4CmpqOfmaK2qZO2saOfqaOjn1mfg5RmnJ+fc5+jo5qfcqKfn5+PaJ+mnGSWgciRn4OUqKKPn5yUnKOFlKOfopaNn6afkJ+ampejlKaCpoqZppmQn5KWppyfo5mcnKOWn5OYenJ2foOSc6twWIJ8gWyWaoh+dX1nmpmMdKKZp2WdlYp1o5x9lZ+qop+Uj5aQmqucfKWfn6Omn5+jo5+fo6Ofpqajn5+po4ujo6OfrGWjkJxdkJ+WXaOwmp2QgpSpooifcpyQo4upe4uOk5l3n4aFloWbgopyiqOZjW+HnZicV5l3l5KjgKWZemqcmZalkJGfn5F1nHuan5mTnJpQkpqQmY+fn5mZV5NvqY2fYHl2kJ+jo5+Cmp+fmZmcn6Odn6Oco5yZnKOcnJ+Zo6Ofn6OXnJCjp6OjloCmo5+jn46jo5WWnMifn5+co5+fo5+jn5yfnJ+fpp+fn6ajo5ypo5+fn6OjlJ+Sjo6OmpKQlp+Ql5mTmpl8moiUo5qWn6OZpp+jpZ+fn4yjnJymn5acn5+fo5yfo6OfqZyplqafqaOjmaOflKOOo6OfmqKYs5+Zn5+tjJ+fn6Omo5+fn5+jpqOZn5+fnJ+jn5+fn5+fnJ+jn5mfo5+jn5+fn5+fn5mjn6afo5+fn5ycn5+Zpp+mo5+fn6OfnKOfmZ+mo6Ofpp+fn6OfnKOfn5ymn5yfn6Ofn5+pn5yjn6aWo5+fo6Ofn5yjn5afn5yco5mfo6OfnJ+fn5+jn5+jo6Ofn5+mpp+fo5+jo5+fo5+fo5+fo5+fk5+mpp+fn5+jo5+fn5+jn6Ofpqamn5+fo6Oqo5mjqZ+fo5+jo6yjqKacn7Sfpp+fn6OZo5+jo6afn5+jn5+jn5+jmZ+fn6Ojo5+fn5+jn5+fn5+fn5+cn5+fn5+jn5+mo5+po5+fn5+fn5+Uppyfo52fn5yWo5+jn5+UnKOjn5+fn52jn5mfn5+cn6Ojo5+fn5+frKmfnJ+fn5+po5+jn6ajn5+mn5+fn5+jn5+fn6mfqaOfn5+fn6Ofo5+fn5+jn5+ckZ+fo5ycn5+jn5+fn5mjnKafnJ+fpqOfnKafnJ+fpZ+fn6Opn5yjnJ+jo5+fo6Ocn5+pn5+fo6mfo5yjn6afo5+cpp+fnayfn5afqZymn6Wcn5+ZnKOfn5+cmaOcn6yro5+pmaOfmZysn5+fnJyZn5+fn6yfnJ+cn6Kjn5yZo5+fnJyfn5+cn5ycn6afo59amZaZUJ+fmWamnKWfnGefn4SfnJyspp+jn5+jnJ+jn5+jnJ+mn6Ocn6Ojn5+mn5+fn5+jyKOfo62mn6OjqaOfn5+mn6Ofo6afo6Ofn6Ofn5+jn5+fn5+fo5+cn5+fqZ+jn5+fnJ+jn5ymn5+jn6Ofn6Ofn6OfqZ+fn6Ofn5+fn6mfn6afn6Ojo5+fn6Ofn6Ompp+mn5+fn6Ofo5yReGRiZ15ndlN/skttcYpXk0J0YYJWaIdogVmflKJpmaOjdJ+japyjV5+fbYaWZ5+jo3GfbpOEilySlD95nJ1kiI1ZhJ9td39un5OcdpllbXOCW3iBeGaMk4B2hXKLn5FAhHWJZch2l15+YHJeY155ZpxyWWBhgF6Ycl5ehFFmjmSLe5eSnGmilpx7o5lwlatMop9vlal5n5+jo59bo5yUU4uUZ2OcmXqWi3WCn2+JjHGflJxdnGujn6Nxo6mZZaaZnJ+jcpyZmYKfeZ+fn4efW1VFS1GQaJiZZW9qaFlbZHqhTVlnephlkWt9nJmjcJmfn6Oco6amo3uZn5+fn4ifn5+fo4aQdYZuiod6cJSae4OCiYWccFOBh497n4+WUYmNRXGanJBKlqOWk6JRipyQZ5uSnZmmYaZpoo2dXZKZkWScn46amFeanIx8jmeUk6uCo0JyhYxog4h/WoaOhnWfbYaZgV56i493nH2QT15deXF6Yo+BX45rbllZbINwZ4duW13IbYN4nI6QXZyXbYmfnGOOn16xn3mDq36fn6Ofo5acn5yco6afpp+jn5+jn5+fpqOceJ+fnKOjYJmHpWGio5lKn6malKZkn5+an510n6OfSZxzXlVmdmJ6a1F9eH9+iHFZlIOFWnyXjKOVlnFrcn1nfoU8XoWFVmN2X2GfYlqGfnqol16Cm39ubHOEWXpwtXeCWWeYlpl5ZF2ak5ain31nnKSji5mmn66jppmUnI+fppaXjJ+mnKafn2eclp+JnJaEXpycn5mZYZyjlKOZlpyjnJ+fn6ijn6Ofo5+In5+cnJyflp+ZmpycnKapo5xacF55iHx8bYd+d1xnbF6MnHphYYqIeJ+jlIqln6OLo5+Zj5+fo5+jkpyco5+jo5yZn6KfdHeDeY1xfYZjkINofXOLiaRjdXdvaYOQe5hloomXaZePnXm4nXqPlUmTn22XpUifkZ9qo1uIgp1PmopIPZyjeoiQYomjXouiYZSLn4+cZ46di2Wqn51qn5+aiquXlKmJl6h0qKujn6ZgjpFtaXaohWh+gm1ucWd8g5t8eiBvfXhRpXSPjJx1nJaZdJqcYY2ZWZyfl5Scc5mOo5+fgJeorHGcrqeNo596lZaNlZ9wlJx1nJyfmZ+MeWOQUWy5dWCYkGhyeXGHmHptgml+gKyZn1p0SlRhc1Cfk4xrZXBgb3iWg2xofnabiaKOhaaLmVOmqaWTmaWco5lfo5+Zmp+So5yfpqNXo5efX4qdllidrZ+TlHWorIGliYuunalwpk6ckJ1emZmZYpysnZyjepKcmpSmkqufo4ecXZ2jkGyFn5pgqqKSmI5ilZ+Qm5VOlpGcnJyNmo2dc5+Tn4WXnJSaqGecn6OdkIGfi6OGlHx/SpGAdpGBkYuWfFZUl3SfXpBkUW+IlJKfbZN9rmGWn21Klshhh59qkp9pn5R+nJacf6aWn5mfnJmfo6amo3ufn5+cnKOjn2Kfpp+fn2qPi6Ntn5yQgJmmrJ2pYY+jkZalbaufppmcaF1qimt8jYRmgXmIdYJtc6Vml2d5h3ujYp9lcH6YZGhsamN3g2FijFF0pWBlb1d8gZdOmo2TfoOHgnCPhZR8mGximIycbV6tmZqXyJ94eZO2lmyfl59ynJ+cpqlvn5+ikZa9pqOjo5ySn5CfaZech1Sjn5OQll6Zo3+fmaOZlp+jo6mfr6aZn5yjn5+frKOfppmfo6aspqOfrqmmjIVfbouVkJeln5R+a42JnZl7f4uYmqOfn6mfn5CjgKOfn4mco5afn5eXo6OlmaKmpqajn3VpcGyQdlVzYZCTZYRrl2KUYGZfgop5cXSfaJ+fqHifn5qDsZZ/nZ9qmZ9vjLp5nKapgZ9ropmdeaOYS4Sppn6WlWufpm+epH+Zo5+ao32qqJyBn6Ofd6Ojqauqb6ajiqiijqamn6OceYJ0bXBydnxng4BleWVqbpZTcm9raIRaiZR2qYSfYpymn4CjppufmWiZn4yaiWyfppycn2KZn5xzqaOliqafk5mmhpmfeJycbKOco5+jYWRlf0NmfnZVdIdZbntZdpJTXXN1kFqmbpN1fluBXn92n5V2dl5MZV1sQpJSZ3pckHK3ZYemo59yn5+fk6afn5+jc6mjo5SfiZ+jn5yjiaOcnIuso5yGn5+Un5WLo6aRn5ybn6aflp9HtJWfV5ymlmicyJ2alnuTn5+Ul32ZnKaLo26fh4tsmZmccJ+zjKmaXZ+jnJ2UUp+ZnIufd5x5mXOzopGKn5+fmZ9xn5+Xk5qHmZSfkKOKcIpWiWdSkYCMhVNoRG14mlWJclqES5ZnkHqjmJZmlpqDjJmfeZ+feZqfgaKjh5mjn5mftZ+fo5+cpp+jo5+jn6OmnJ+mpqaJn5+fo6Nnn5umUpSfkFmco52WnWCjo6OoonOfo5lMo2h2WX6Hf5N0ZoJ6dW+Na22VhZFoWn98poyZWn+MkUaVd2NalqJTpodcn6luZ5+ofY6caZl+iW1afm59moellH14Zp2fo12AVXuOlomWnX+MiJ+Bl5KWeZmflJqNiZicmoSQo5yXn5yfdpyjn2imnIRgo6Ook6ZylaOKsLGfn5+jpaymmZypn6Ocppyjn6Ofn5mfo6apn5+fn6mjnHRydXV+fHZzeJ2AUXdQOl2ZcmRnknhto5yckI6Jk22QkZ2Gn5mRnJaanJ+ciZqYnJOjo5+diJeLmJ13i4mffnJ9kJ+On16HcZKnn6Ofn4V1j5eBnKiSfpypVYyffJCfg4SJkpyXnHqja5F6mXefnG56n2eAkJSUnKOUh3KPmqOfgJ+Bl6x/brSFm1ipo4Cdp3CdqYWMnJCdmqNypnhrYXluhI5/jZKPbnpqkX6QZVlwn4iWnZOQm6Odn49iuqaMo5mKlJOBnJyfl5eWn6Ofo5xWZpSccZppWoGmlnWIl4ean4xolG6Zo5+jmXifmp+Ho6yWmqmfi5aZmJ+ZlJSppZ+co5yfj6R2UYqSlZajmp1mm2eql6l8VmOcqqa7pqGIo5+jnZ+jo5ufn6afo4Gfn6OanJSfn5+cqXGVlZxmkZOafZydmo2ShoufhZuSfZ+fn46faIeJd3KAeJNllo1heZ+BcJ+TaXF9lImjj8JkZ2mAZpGAiHifkJxrgXdunI5fl4mfj5+UomybUU5hhWiQZoJvhXR+a3imgmJMo5OCn4aNpZelnKOfopmfvaKXjIijq599lHafjpmfop+AlHnIb4ifjoOfn5uUkpqPo4ebfY6Zmp+jn5mjo6Omn6afn6Ojo6mco5+jo5+cfZ+fn5ymc21Tcl5tTHhomoeUaDhfdpxPa1qDdXqoY4dYeWVyRXV4blCHdWh1l3eMlH1UXo6LjpSQlnKEb1xcd5hncamqdqeLfHS+emFMapV9pmCCnJ+cnKmcmaOfo5+fiJ2pmaNyh5KfmaOjo5+KnKOfgJ+jpoKfnJyjnIufprGlpoupo5+cpoqZl5l0nJ+cg6OfnJmflJafnHmWn5yUn8ifjpCPn3+Ho5yuyKafxaaXjJ+TlISVo6WfmZ+Ko5mXoZCin6Kfn6OWyKKfn6OLpKKmlqOjnIOan5Zzo5+iiJ+co5SZipmfo6OZhpyfo5x4n4l8dpCIep9/nYJThGOKe6ZpcICJn46UlYaXmaalmqamn6OcmZypqY6fn5yWo5+fo6Ocn5mckrGWmaaflpycqaaci5afn6Wfmp+jpqOfgpCfnKSZmZ+NmZ+Wn6aWnJ+appyfnJmcn590f3tuh4VYeXKAg1h+X3txonBfS6mPkYtxjp+cn6Ofn5+fqaOfk6OfnJ+jlp+cn6Oflqajjpycn5aZnKWjo5+clqOUo5+SnKOan5+fo5+SnJmfi5+jo6ejo5+fn5ecn5mfpqOfn5+jn22Io3NXnX6XnZFuRoZSgMKjeUtvkGmckJyNn5+fo5OZn6aco6yfo6OTo5+fn5+co5+fn5+Uo6ajn5+jnJafn5OZo5qfn6Ocn5+fpqOZppyjnJypn5+chpyfnJ+cmqOfnJ+fn5+cn5yjk5+ao5eZn5mqn6Ojn6mQop+co5+fn6ajnJ+an5+chJycn4Wmn6aZn3+fo6OfnKOfn5+jn32ddJCQn4CZap+raJdugYiZboN2kp+dd3uPop+fo5+co5+fn7aapqyPo6mQq5+jn5yfn5+fo5+jn6Ojn5+fn5+fn5+jn5+fppmmpp+jn4KWmaOGn5yWip+fo5aceJ+cnJ2lnJ+jo5qjjpmQqa2cnKmdo5iZk5+Nl5+cppKRn5mmn5yIn5OjlpmWj5+fo5mpn4umn5acnK+Zn6Ocn6Ocn5+Hn5yZn5+XhZeWpqijt52cnJ+co5+jpKOfnJ2fn6OKpqOcmZ+Xn5+mn5yftcafk5+Xn7Sjn5+cmZyjpqOcn5apo5+fnJ+zqZ+fuJ+fn5ymn6OfqZ+fn5+fn6Ofn6OfmaOfo6OjlZmUlpyjmZypmZ+Vn5SZmZ+jkJajn5+jnJ+cn5+jnKOfn5+jn5+fo6Ojo5+jn5+fnKafn5eLhYuzi3t+XpF7fIJxmMifXnFFeWaVgFKXd5ycn4mfnJyOnJ+Ko5x0n5+Tl5ODn5mfn5+ClpCchZ+fhZSjn5+jnHmUn5iQk4mfn5+fppSslqaFn6OmjZ+fnJSlk5+jk5acn5+Zn6mfYZKNT02JaYiGo6ZCe4mfrKNjXXGXlJSWvKZ5n5SfnJ+jqYGfn42ZnImWn5Ojn5Ofn6afn4CZmZ+PlqOjl6Ojk5yjlJafkZyjjKOcn5+cd5+jo2qZo6NNo5+fmaZxn5+flpyLo5afhKN+mktugpFcnKSYcz1tX5yVnF1HVpaTo5qfg5eZn6yLnJ+jn6Ofn6OjhJmjn5+mn6OmnKOfn5mTn4ucppyCo5+Wo5mUppyTg5yZn5yjnKaDmaacZJ+fo3mfppaZo4mcn5mImpaZn5+ZmXycl5mDlKaWfqamn5mcgJ+flqOZeKOjo6KjfIlzfmmQlpGGlprHgohmjp+HaXqQmYuZlqOlmYean4efn5+WimRWa0KdnFWOkIyWyKujmYaWnaKbn5+OjJ+fjJyWeKamj5GWlaOZpp+jn6afpqOjn5+fn6OcnKOcn5+jpp+Zo6ajn6Nxn5WfWpmmn16fn5ymnHeco5mZn5Scpp+Fn4J0eJKhko5/kp+ahIZ9cGKjd5RurZ95qZ2ci5yanJKfpnCCn5+cnJZ7nJ+En6ackZOfo6OfnKifnKOco5+pqZWZj5yLnJSWn6OjnMimppacopyPn5+clZ+fnJ+Wk5ycn5mjk769n5+plJmwr5OZn5adpqOcn5yQqKOcrJyjrMico6mfn6afn6Ofn8ifn6Ofn5+fn5+jn5+fnJ+fn5mflZqKo6Ocn6mjkp+QbpafnJifn6yfn6OulqOfo5Cjn5+jo6Ojo5+1n5+pn6Ofn5+fn5+pnKKJppyjn5mfnJ+GYKmWpoRWkZ+Bn6Ojn4qjo6aTn6mjrJ+jlJ+jjaOfh5+jhKOfn5ymj6appnujo5uQn5+Xn6OCn6aanKaapqapn5+Tn5Osh6mfn5qmnJ+mnKOfpqmfo5aZo6OfppmSj5uTo5+inJ+jb5B9n6uZiZiVn5+fn5+fh5+pn5aZn5+Vn6OWmZ9fo5+Xo6O0n5+fo5+Qo5+pmqOjpqafn5yfn5+co5eco5+fpp+co42fppydn5+fiZ+jn6Ofn5yjrJ+flp+ftqafrJpph6i0lKOjn5CJg5iZlpyfupaij5+fo5+co5+jpp+fn6afn5+vn5Ofo5+co5qjyLafo5+jo6acn5+flqOfn6afrKOjo5+fpqOfo6OfgJ+cn4mfnKORnJ+fn5+Uo6Omo6Ofn5+jn6OUn5+jwp+mn4+fo52fpo2co7ymnIymn6mcqa6opqOdpqOpr6apr6mjn6mptqysn6ajn6Omn5yfqsiOnJ+jmaOcjoOfkZ+RnZGmnJyZo5+Gn6OfZqmcnJqjo2mfn3Klo3qjn5yfo6yco5+jn6Ofn5+jn5+fn5+fn5+jn6Ofn5+mqaafk5+jn4Sjo5+Qo5+pmZ+Mo6Ofn5+jo6Ofn6OUnJCjn5ajmKejn6afo5WbpqOrkpqjn6aVn4ufo5aIlJqJhaOfpYmZhI+chKOagpqZn5+mlqmfnKejn6Ofo5+cpq+csKORkZ+mn5+pqZ+On6Ofpp+fn5Kfo5+jo5+fo5yfo6Ofo5+mn6ujo6aNo5+jmp+fn5+flKafn6Ojo6OWn5+foqyfo5yfn5yZo6afo6amr5+fqaafn5+lqKOZrKKmprGmqKmfmamlpqWmn5y9n6ajo5+mpaOfpqmcn5+jmZ+fo5+fk5+fpqOjn5+fpqOjkJKGg5qKgZOKlohgZmyilKJYjYqFmH6vmnp6lJacdaOcn3KfpneZqW+fn3GcnICfo5+LmWuckZ9hpqNQb5mTUJyZXZafYZWae5+cppOTc5+TnV+Zn696n6Ocn359mZx6mJyMn5mfnZZ1n558jZ+XpaKZn2yOgoydlndwoZ+On4qMq16jj6iKl6amhKmfd6KmTq+me6OwnqauppyjeZ+Zo4Kcn6O2o5+Ln6OGo6Nzo6hrrJ+fmZ9mn5+jcKOjn2emo6OjnF6clp+fn4+fo5+ln5Gco52olpyjnKysm59kmsipooeln5yfo6Ofg5+Zn4GfprGWn6Ofo59qo5+fmaN/n5+mnKOKppajfp+fo26Zk5ejjoqfn5CZppWfn5ycn2aao5FMo5yfXaOZj5SZf5aclqKWdI2cn4yfaZSAnH2TmZxtn5yZmpNmY5+Xjo9io5yfop+RlpeeT5aZmZOIk5iUbp+co5yXaJ+iqYqNkJKCh5WcNGmCnZmEdI5gjY6fYIN+d6KSn5aZgaOkk2ycn3SCo592mZ93maNkiad2o5+mmZ+jn6Ojn6afn5+jn5+fn6Ofn5+jn4ufn5yfn3OcnJBYnKmjbJycn6OWdJ+fnIuHe5yfn5mcfJNhkpOJlHxxl3qIcX1mcZiUd2B+jYemk6h7pp+paqOfWHOflsicilajpm6olo6XjJWlmamfnaKpmZSorZmIiZSXn5+foYyXpp+fn6OdcJ+jo4OfnJ92n6Ofo6yCpqOZn5yfo5mfn6NynJmfd5yfiGOfpp+clmKfn4afnKuWn5+fo5yfpqmZn5+cpp+mo6Ofo5mfn6mfn5+fpqafpaajo5yjn5+jn5+fo5+IpqOfn6Ofn5+jn5yfn6mckKmmppSmn5+flpWfpp+mn5yfqZ+jo4N3jJKYp4GYmKOSjo50rJ2Zhqd6nYqipqiUn5+fo42mnJ+Zn5+Zn6Oan6OLnKaEppyfpqN+o5+jlqOclJmfo5+jppOjn5yjo5yfn6ajlI2jpqmFnJ+flJ+fn5+mqayjmp+mnJ+mn5+mjYaKiJKUlZlej5+Cj2GUhJ9tf2N9jpWZq5+ln5+jn5yfn5Cfn6mmn4efppyjo5+co6mfo5yco5+Lo5+fo5+jmZyco6Oji6Omo5yjn6OfnJyfn5+mpp+un5+cn5yjnKOfo5y5n5+jo59+l4aiY594nKKWn3qFOI+OmZSSmJyIpqOcopOfn5+co5yjo5+fn6afo5+jo5+jnKOfo6mck5yfn5Ofn5+Xo6O0o6OUn5+3tqOcn5yflqOCo5+feKOjppejo6acn5Ofn5+pppafo6mXn4CZn6aWn5mflqOxn5yjo5+fo7GflJ+jo6ajmKOcpoqfn5+Xn5+fqaOUn6Omn5+co6OflKOckJGKi5ympZmcloOTfWeio3SQmpifk6OfnJWjo5+Pn5+TmaacmrOfk5+fnZypn5+fn5+jn5+jo5+fn6afn5+fn5+fpqOmo6OTn5+fo5+Jo5+flKafppacpp+fppSjpqOfmZ+jrJ+fo6iclqOfnJ+fnaacpqOfjpqmn5+Pppmjn5yfpZ+fn5Kfn6Ofo5+Zo5+Qo5+Yo5yfnJ+fn5ySmZCfjZ+Wr52fh4t7mKWTn5qkk6acnJ+jn5Cfo6aVn5+fk5+mn6Ofnaafn5+fn6afn6Oji6Ojn5Sfo6OTn6Ojo5+ZnKajo5+jn5yfo6Ofn6m2nJ+fn6Ofn6Ofo6aso6Ofn5+mqZymn6OTjp+ZnKOfnJmWk52Hn46jpqKaqZ+fn5+cgqOcmXOdn5mBnJ+AkaN5nKaOl5Scn5mffag=")]
+_END12={"ac.id":0.06,"ac.in":-0.24,"ac.jp":-0.82,"ac.uk":-1.53,"ae":0.43,"am":0.34,"app":0.59,"at":-0.25,"be":-1.21,"bg":-0.63,"biz":1.97,"ca":-1.28,"cat":-0.13,"cc":2,"cf":2,"cfd":2,"ch":-0.78,"cl":0.81,"cloud":2,"club":2,"cn":2,"co":0.91,"co.id":0.7,"co.il":-0.38,"co.in":0.7,"co.jp":-2,"co.kr":0.36,"co.nz":-0.45,"co.uk":-1.58,"co.za":0.39,"com":-0.09,"com.ar":0.6,"com.au":-0.87,"com.br":0.35,"com.cn":0.93,"com.mx":0.45,"com.my":0.51,"com.sg":0.05,"com.tr":0.36,"com.tw":0.16,"com.ua":0.89,"cz":-0.99,"de":-0.72,"dk":-0.63,"edu":-2,"edu.au":-0.44,"ee":-0.32,"es":-0.66,"eu":0.05,"fi":-1.02,"fr":-0.47,"ga":2,"gov":-2,"gov.au":-0.84,"gov.in":-0.68,"gov.uk":-1.53,"gp":2,"gq":2,"gr":-0.79,"hr":-0.78,"hu":-0.22,"icu":2,"id":0.85,"ie":-1.64,"in":0.92,"info":1.21,"io":0.0,"ir":1.97,"is":-0.34,"it":-1.08,"jp":-0.78,"live":2,"lt":-0.3,"me":1.19,"ml":2,"mx":0.79,"net":0.33,"nl":-1.0,"no":-1.17,"online":2,"or.jp":-0.99,"org":-1.54,"org.au":-1.19,"org.nz":-0.66,"org.uk":-2,"pl":0.56,"pro":1.97,"pt":-0.18,"ro":-0.27,"rs":-0.26,"ru":1.14,"se":-1.12,"sh":2,"shop":2,"si":-0.5,"site":2,"sk":-0.4,"tk":2,"top":2,"tv":-0.42,"uk":0.63,"us":0.9,"vn":0.72,"ws":2,"xyz":2}
+_B12=[-2.2641, 0.5045, 0.0975, 0.4571, -0.4839, -0.104, -0.9904, 2.2722, 0.7712, 0.7903, 2.7875, 0.3803, 2.9207, -0.3249, 1.4715, 1.5168, 0.4974, 0.4301, 0.5623, 0.5196, 0.391, 0.4027]
+_CUT12=2.2702
+
+import re
+def evidence11(host,value,signs,facts):
+    # A transport issue is important, but is not by itself a fraud verdict.
+    parsed=urlsplit(value)
+    path=_link_decode(parsed.path).casefold()
+    fragments=_link_decode(parsed.query+'#'+parsed.fragment).lower()
+    tokens=set(re.findall(r'[a-z]{2,}',path))
+    login=bool(tokens & {'recovery','login','signin','password','confirm','unlock','signon','verify','auth','validation','authenticate','verification','webmail','billing','wallet','payment'})
+    secret=bool(re.search(r'(?:^|[?&#])(?:otp|passwd|password|passcode|pin|cvv|secret|cardnumber)=.{1,}',fragments))
+    if secret:
+        signs.append('يوجد حقل بيانات سرية في عنوان الرابط نفسه. لا ترسل الرابط أو تُدخل بياناتك.')
+    if parsed.scheme=='http':
+        facts.append('اتصال HTTP غير مشفّر. تجنب إدخال البيانات الحساسة أو تنزيل الملفات عبره.')
+        if login:
+            signs.append('مسار دخول أو دفع يستخدم اتصالًا غير مشفّر. انتقل إلى التطبيق الرسمي.')
+    hosts=host.split('.')
+    pathparts=[v for v in path.split('/') if v]
+    # Look for combinations of distinct signals, not one common keyword.
+    brands={**_LINK_BRANDS,'office365':'office365.com office.com microsoft.com','docusign':'docusign.com docusign.net',
+            'outlook':'microsoft.com live.com office.com outlook.com','icloud':'apple.com icloud.com',
+            'dropbox':'dropbox.com dropboxusercontent.com','adobe':'adobe.com acrobat.com','dhl':'dhl.com dhl.de',
+            'alrajhi':'alrajhibank.com.sa','tuwaiq':'tuwaiq.edu.sa'}
+    compact=host.replace('-','')
+    for brand,names in brands.items():
+        if any(host==z or host.endswith('.'+z) for z in names.split()):continue
+        if brand in tokens and (login or secret or (path.endswith(('.php','.html','.htm')) and len(pathparts)>=3)):
+            signs.append('مسار تسجيل أو صفحة بمسمّى '+brand+' على نطاق مختلف. تحقّق من الجهة قبل الدخول.')
+            break
+    if (len(pathparts)>2 and re.search(r'/(?:wp-content|wp-includes|wp-admin|images|css|uploads|plugins|themes|fonts)/',path)
+        and (login or secret or re.search(r'/(?:webscr|account-update|securelogin|mailbox|signin|banking|password|validation)(?:[./_-]|$)',path))):
+        signs.append('يجمع الرابط مسار موارد موقع مع صفحة دخول أو تحقق. راجع الموقع الرسمي.')
+    if re.search(r'(?:^|/)(?:[a-z0-9.-]+\.)+(?:com|net|org|edu|gov|sa|co\.uk)(?:[/]|$)',path) and login:
+        signs.append('يظهر اسم نطاق داخل مسار تسجيل الدخول. تحقّق من المضيف الفعلي.')
+    if login and len(pathparts)>2 and re.search(r'(?i)/(?:[a-f0-9]{20,})(?:[./]|$)',path) and path.endswith(('.php','.htm','.html')):
+        signs.append('صفحة دخول ضمن مسار بترميز طويل. تحقّق من الموقع قبل إدخال البيانات.')
+
+
+def infer_domain(host,value,signs,facts):
+    evidence11(host,value,signs,facts)
+    if ':' in host or not host[-1:].isalpha():return
+    root,name,end=zone12(host)
+    score=sum(f*w for f,w in zip(domain_features12(host,_T12,_END12),_B12))
+    shared=('pages.dev','workers.dev','github.io','web.app','firebaseapp.com','netlify.app',
+            'vercel.app','weebly.com','wixsite.com','azurewebsites.net','blogspot.com','deed.page',
+            'sites.google.com','wordpress.com','blogspot.co.uk','notion.site','my.canva.site',
+            'gitbook.io','square.site','glitch.me','duckdns.org','ddns.net','ngrok-free.app','r2.dev','replit.app')
+    tenant=any(host.endswith('.'+site) or host==site for site in shared)
+    # A subdomain on an established service still gets all URL and list checks.
+    # Its extra labels alone should not trigger the domain-shape model.
+    if any(host==z or host.endswith('.'+z) for z in list(AGENCIES)+[d for v in _LINK_BRANDS.values() for d in v.split()]+['google.com','github.com','apple.com','python.org','microsoft.com','gov.sa','edu.sa']):
+        score=min(score,sum(f*w for f,w in zip(domain_features12(root,_T12,_END12),_B12)))
+    raw=urlsplit(value)
+    path=_link_decode(raw.path).lower()
+    labels=host[:-len(root)].rstrip('.')+' '+path
+    actions=re.search(r'(?:^|[^a-z])(?:sign[.-]?in|log[.-]?(?:in|on)|auth(?:enticate)?|verify|verification|validat(?:ion|e)|confirm|unlock|password|update|mailbox|recovery|restore|billing|webmail|payment|invoice|secure|reward|wallet|claim|airdrop|connect)(?:[^a-z]|$)',labels)
+    # Require a higher score for a bare name. A model-only flag is a warning.
+    if score>=(_CUT12 if actions else 2.68384) and not tenant and 'xn--' not in host and not host.endswith(('.test','.example','.invalid')):
+        signs.append('تشبه بنية اسم النطاق أسماء ظهرت في عيّنة تصيّد. هذا تقدير إحصائي وليس بلاغًا مؤكدًا.')
+    if tenant and not actions and re.search(r'webmail|securelogin|recoveraccount|verif(?:y|ication)|sign(?:in|on)|unlock|login|password|billing|mailbox|authenticate|airdrop',labels):
+        signs.append('تشير تسمية الصفحة على منصة استضافة مشتركة إلى تسجيل دخول أو استرداد حساب. راجع الجهة قبل إدخال بياناتك.')
+    if actions and tenant:
+        signs.append('إجراء متعلق بالدخول أو الدفع أو الاسترداد على استضافة مشتركة. افتح تطبيق الجهة مباشرة.')
+    if actions and re.search(r'(?:^|[/.-])(?:[a-z0-9_-]{28,}|[0-9a-f]{16,})(?:[./_-]|$)',labels) and score>0:
+        signs.append('مسار غير مألوف لطلب دخول أو تحقق على نطاق يحتاج مراجعة.')
+    brands={**_LINK_BRANDS,'microsoft365':'microsoft.com office.com microsoft365.com','office365':'office.com microsoft.com office365.com',
+     'outlook':'live.com outlook.com office.com microsoft.com office365.com','docusign':'docusign.com docusign.net','binance':'binance.com binance.us',
+     'coinbase':'coinbase.com','metamask':'metamask.io','icloud':'apple.com icloud.com','dhl':'dhl.com dhl.de','fedex':'fedex.com',
+     'adobe':'adobe.com acrobat.com','telegram':'telegram.org t.me','dropbox':'dropbox.com dropboxusercontent.com',
+     'tuwaiq':'tuwaiq.edu.sa','alrajhi':'alrajhibank.com.sa alrajhi.com.sa'}
+    text=host.replace('-','')
+    for brand,legit in brands.items():
+        if any(host==z or host.endswith('.'+z) for z in legit.split()):continue
+        if brand not in text and brand not in path:continue
+        mimic=brand in text and re.search(r'login|verif|signin|servic|support|secur|payment|auth|update|recover|tracking|helpdesk|mailbox',host)
+        if mimic or (actions and (brand in text or (brand in path and (tenant or score>0)))):
+            signs.append('يجمع العنوان بين اسم '+brand+' وطلب إجراء خارج النطاقات المعروفة للجهة. تحقق من هويتها.')
+            break
+    if re.search(r'(?:^|[?&#/=])[^&\s]{1,70}@[a-z0-9.-]+\.[a-z]{2,}(?:[&#/]|$)',_link_decode(raw.query+'#'+raw.fragment),re.I) and (tenant or actions or score>0):
+        signs.append('يتضمن رابط التحقق عنوان بريد للمستلم. قد يُستخدم لتخصيص صفحة تصيّد.')
+
+def advice_only(text):
+    if len(text)>350 or re.search(r'https?://|www\.|(?:\w+\.)+[a-z]{2,}|ولكن|لكن |واتساب|ثم |بدلا من|reply|instead|however',text,re.I):return False
+    t=normalize_message(text)
+    if re.search(r'(?<!\w)(?:ارسل(?:لي|ها|ه)?|عطني|اعطني|بغيت|اقرا لي|اعطنا|دزلي|ابي منك|نحتاج|تواصل معنا|ادخل هنا|هات|حول لي|اضغط|اريد)\b',t):return False
+    return bool(re.search(r'لا (?:تشارك|تعط|تفصح|ترسل|توافق|تضغط|تدخل)|عدم (?:مشاركه|ارسال|الافصاح)|never share|do not share|don.t share',t))
+
+def message_context(text):
+    clean=normalize_message(text)
+    if advice_only(text):return []
+    out=[]
+    if re.search(r'(?:ارسل|دز|اقرا|عط|ابعت|علم|هات|قول|مرر|بلغ|زود|احتاج|ابي|بدي|ممكن|ابغي|طرش|اكتب)\w*.{0,55}(?:(?:ال)?ارقام (?:الثلاث|الست)|الرقم (?:الي|اللي) (?:وصل|جا)|رقم التوثيق|خلف البطاقه|رمز المصادقه|رمز التوثيق|رمز التفعيل|الباسورد|الرقم السري|بطاقه الصراف|كلمه السر)',clean):
+        out.append('طلب مشاركة بيانات تحقق أو أرقام سرية. لا تقرأها لأحد.')
+    if re.search(r'ربح|ارباح|استثمار|عائد|تداول',clean) and re.search(r'مضمون|بدون مخاطر|مضاعف|دبل',clean) and re.search(r'حول|محفظ|ادفع|ايداع|رابط|تواصل|سجل|واتس',clean):
+        out.append('وعد بعائد مضمون مع طلب تحويل أو تسجيل. تحقّق من الجهة قبل دفع أي مبلغ.')
+    if re.search(r'صوره? (?:من )?(?:هويت|الهويه|البطاقه)|صوره الوجهين',clean) and re.search(r'ارسل|ابعت|زود|واتس|ابعث|خاص',clean):
+        out.append('طلب إرسال صورة مستند شخصي عبر المحادثة.')
+    if re.search(r'نفاذ|ابشر|النفاذ',clean) and re.search(r'اعتماد طلب|وافق|قبول طلب|تفعيل الطلب',clean):
+        out.append('طلب مصادقة هوية. ارفضه إذا لم تبدأ العملية.')
+    return out
+
+def attached_signals(name,data,signs,facts):
+    ext=Path(name.lower()).suffix
+    head=data[:4096].lower().lstrip()
+    pdf=head.startswith(b'%pdf-')
+    mail=ext in ('.eml','.txt','.sms','.url','.webloc')
+    markup=ext in ('.html','.htm','.svg','.hta','.xhtml') or b'<html' in head or b'<form' in head
+    if not (pdf or mail or markup):return [],[],[]
+    text=data[:524288].decode('utf8','replace')
+    if pdf:text='\n'.join(re.findall(r'/URI\s{0,12}\((https?://[^\s)]{1,2048})',text,re.I)[:12])
+    if markup:
+        text='\n'.join(re.findall(r"(?i)(?:href|action|src)\s{0,16}=\s{0,16}[\"']?(https?://[^\s\"'<>]{1,2048})",text)[:12])
+    urls=list(dict.fromkeys(item.rstrip('.,;:،!؟)]}') for item in re.findall(r"(?i)https?://[^\s<>\"']{1,2048}",text)))[:10]
+    if mail and ext not in ('.url','.webloc'):
+        signs.extend('نص الملف • '+s for s in message_evidence(text[:10000]))
+    domains,paths,strong=[],[],[]
+    for item in urls:
+        extra=[];added=[]
+        try:link,host,_=check_url(item,extra)
+        except ValueError:continue
+        high,hosts,targets=inspect_links('url',link,extra,added)
+        domains.extend(hosts);paths.extend(targets)
+        signs.extend('رابط داخل الملف • '+s for s in extra)
+        strong.extend('رابط داخل الملف • '+s for s in high)
+    if domains:facts.append('فحصنا عناوين مضمنة في الملف دون فتحها. عدد المضيفين '+str(len(set(domains)))+'.')
+    return list(dict.fromkeys(strong)),list(dict.fromkeys(domains)),list(dict.fromkeys(paths))
+
+
+
+def inspect_links(kind, value, signs, facts):
+    critical, hosts, urls = [], [], []
+    for link in ([value] if kind == "url" else message_links(value)):
+        try:
+            normalized, host, _ = check_url(link, [])
+        except ValueError:
+            continue
+        regional_link(host, normalized, signs, facts)
+        infer_domain(host,normalized,signs,facts)
+        strong, warnings, limits, extra = inspect_link(normalized)
+        critical.extend(strong)
+        signs.extend(warnings)
+        facts.extend(limits)
+        hosts.extend([host, *extra])
+        urls.extend(url_keys(normalized))
+        # Use embedded absolute redirect addresses for exact local matches too.
+        if extra:
+            q=urlsplit(normalized)
+            for pair in re.split(r"[&;?]",q.query+"&"+q.fragment)[:32]:
+                key,_,target=pair.partition("=")
+                if unquote(key).lower().replace("-","").replace("_","") not in _LINK_REDIRECT:continue
+                target=_link_decode(target).strip()
+                if target.startswith("//"):target="https:"+target
+                if len(target)>2048 or not target.lower().startswith(("http://","https://")):continue
+                try:embedded,child,_=check_url(target,[])
+                except ValueError:continue
+                if child in extra:
+                    urls.extend(url_keys(embedded))
+                    infer_domain(child,embedded,signs,facts)
+    if urls:
+        facts.append("فحصنا العناوين المكتوبة دون فتح الصفحات أو متابعة التحويلات الفعلية.")
+    return critical, list(dict.fromkeys(hosts)), list(dict.fromkeys(urls))
+
+
+def risk_summary(kind, value, digest, signs, facts, strong, bad=0, suspect=0):
+    if kind == 'hash' and digest == EICAR_SHA:
+        strong.append("هذه بصمة ملف EICAR المعياري لاختبار الحماية.")
+    signs[:] = list(dict.fromkeys(strong + signs))
+    facts[:] = list(dict.fromkeys(facts))
+    if strong and all("EICAR" in entry for entry in strong) and not bad:
+        return "warn", "رُصدت علامة اختبار EICAR", "هذه علامة اختبار معروفة. لا يثبت وجودها إصابة الجهاز أو سلامة بقية المحتوى."
+    if kind == "message":
+        message = message_verdict(value, signs)
+        if message[0] == "danger":
+            return message
+    if strong:
+        return ("danger", "خطر مرتفع • مؤشرات تمويه" if not digest else "خطر مرتفع • محتوى مضلّل",
+                "توقّف ولا تفتح العنصر. تحقّق من المصدر عبر وسيلة مستقلة. هذا تحذير مبني على خصائص العنصر.")
+    if kind == "message" and not signs and not message_links(value):
+        return message
+    level, title, advice = message if kind == "message" else verdict(signs, bad, suspect, kind)
+    if level in ("danger","warn"):
+        if level == "warn" and kind == "file":
+            return level, "ملف يستدعي الحذر", "لا تشغّله قبل التحقّق من مصدره وفحصه بمضاد فيروسات محدّث. راجع المؤشرات أدناه."
+        return level, title, advice
+    if kind=="url" and value.lower().startswith("http://"):
+        return ("unknown","الاتصال غير مشفّر • لم يُحسم التصيّد","لا تُدخل بيانات شخصية عبر HTTP. عدم التشفير وحده لا يُثبت التصيّد.")
+    if kind in ("file", "hash"):
+        return ("unknown", "النتيجة غير حاسمة", "لا يمكن إثبات سلامة الملف من بصمته أو خصائصه. لا تفتحه إذا كان مصدره مجهولًا، وافحصه ببرنامج حماية محدّث.")
+    return ("unknown", "سلامة الرابط غير مؤكدة", "لم نرصد دليلًا كافيًا للحكم. لم نفحص الصفحة نفسها أو وجهتها النهائية. تحقّق من العنوان عبر الجهة الرسمية قبل الفتح.")
+
+
+def parent_hosts(hosts):
+    # تطابق نطاق أعلى دليل أضعف، خصوصًا في خدمات الاستضافة المشتركة.
+    parents = []
+    shared = {"github.io","pages.dev","workers.dev","web.app","firebaseapp.com",
+              "vercel.app","netlify.app","blogspot.com","azurewebsites.net",
+              "wordpress.com","appspot.com","amazonaws.com","cloudfront.net",
+              "google.com","googleusercontent.com","github.com","sharepoint.com",
+              "wixsite.com","weebly.com","notion.site","deed.page","gitbook.io","glitch.me","square.site","my.canva.site","replit.app","r2.dev","ngrok-free.app","duckdns.org","ddns.net","blogspot.co.uk"}
+    for host in hosts:
+        if ":" in host or host.rsplit(".",1)[-1].isdigit():
+            continue
+        parts = host.split(".")
+        for i in range(1, min(len(parts)-1, 6)):
+            suffix = ".".join(parts[i:])
+            if suffix in shared or (len(parts)-i == 2 and len(parts[-1]) == 2
+                                     and parts[-2] in {"com","co","gov","ac","edu","org","net","or","go","ne"}):
+                break
+            if suffix not in hosts:
+                parents.append(suffix)
+    return list(dict.fromkeys(parents))[:128]
+
+
+
+SMS_WEIGHTS={"abi":-0.185,"abiola":-0.772,"able":-1.711,"about":-1.15,"abt":-1.62,"ac":3.622,"acc":-0.367,"access":1.936,"account":1.33,"across":-0.878,"activate":2.118,"actually":-1.907,"ad":0.326,"add":-0.185,"added":1.137,"address":-0.421,"admirer":3.034,"advice":-0.367,"aft":-1.283,"after":-1.009,"afternoon":-1.666,"again":-1.833,"against":-0.521,"age":3.16,"ages":0.509,"ago":-1.06,"ah":-2.041,"aha":-0.521,"ahmad":-0.185,"aight":-2.009,"ain":-0.185,"aint":-0.185,"air":-0.367,"aiya":-0.185,"aiyah":-0.185,"aiyo":-0.367,"al":-0.655,"alert":3.034,"alex":-0.772,"all":-0.552,"allah":-0.185,"almost":-1.06,"alone":-0.041,"along":0.732,"already":-2.145,"alright":-1.711,"alrite":-0.521,"also":-1.428,"always":-2.359,"am":-0.966,"amount":-0.185,"amp":-2.239,"an":-0.305,"and":-0.571,"angry":-0.655,"another":-1.017,"ans":1.425,"answer":-0.079,"answering":-0.185,"any":-0.28,"anybody":-0.367,"anymore":-0.367,"anyone":-0.447,"anything":-2.545,"anytime":2.213,"anyway":-1.907,"apparently":-0.185,"apply":3.417,"appointment":-0.185,"appreciate":-0.521,"april":-0.521,"ar":-0.521,"ard":-1.214,"are":-0.493,"area":1.761,"aren":-0.185,"armand":-0.367,"around":-1.19,"arrange":-0.185,"arrive":2.118,"as":-0.208,"asap":1.607,"ask":-2.809,"askd":-0.185,"asked":0.272,"askin":-0.185,"asking":-0.878,"asleep":-0.185,"ass":-0.973,"at":-1.133,"ate":-0.185,"attempt":3.676,"auction":2.678,"available":-0.041,"ave":0.732,"await":3.034,"awaiting":3.217,"awake":-0.521,"award":3.297,"awarded":4.469,"away":0.039,"awesome":-1.408,"babe":-0.672,"babes":1.137,"baby":-0.472,"back":-0.377,"bad":-1.178,"bag":-0.521,"bak":-0.655,"balance":2.406,"bank":-0.185,"barely":-0.521,"basic":-0.185,"bath":-0.973,"bathe":-0.772,"bathing":-0.185,"battery":-0.521,"bb":-0.655,"bcoz":-0.772,"bday":-0.185,"be":-0.622,"beautiful":-1.06,"because":-1.14,"become":0.326,"bed":-1.711,"bedroom":0.732,"been":0.699,"beer":-0.185,"before":-0.695,"begin":0.732,"being":-0.261,"believe":-1.283,"belly":-0.185,"best":-0.041,"better":-2.041,"between":0.326,"bf":-0.185,"big":-0.568,"bill":1.019,"bin":0.509,"birds":0.732,"birthday":-0.878,"bit":-2.264,"bitch":0.509,"biz":3.217,"black":-0.521,"blackberry":-0.185,"blue":0.732,"bluetooth":3.371,"body":-0.185,"bold":-0.655,"bonus":3.99,"boo":-0.521,"book":0.246,"booked":-0.878,"bored":-0.185,"boss":-0.367,"both":-1.52,"bother":-0.367,"bought":0.509,"bout":-1.14,"box":3.217,"boy":-1.465,"boys":1.137,"boytoy":-1.214,"brand":2.118,"break":-0.185,"bring":-1.465,"brings":0.732,"brother":-0.59,"bslvyl":-0.521,"bt":1.258,"btw":-0.185,"bucks":-0.367,"budget":-0.185,"bugis":-0.367,"bus":-1.666,"busy":-0.655,"but":-2.935,"buy":-0.995,"buying":-0.655,"buzz":-0.185,"bx":3.034,"by":-0.059,"bye":-0.185,"cal":0.732,"call":1.759,"called":-1.101,"caller":3.034,"calling":1.019,"calls":1.83,"cam":1.425,"camcorder":3.823,"came":-0.973,"camera":2.929,"campus":-0.367,"can":-1.335,"cancel":1.936,"cant":-0.744,"car":-2.101,"card":0.126,"care":-0.936,"careful":1.425,"carlos":-1.283,"case":-0.772,"cash":2.741,"catch":-0.772,"cause":-1.348,"cc":3.371,"cd":3.217,"cell":-0.521,"centre":-0.185,"chance":1.592,"change":-1.52,"changed":-0.367,"charge":1.543,"charged":3.504,"chat":2.455,"cheap":1.019,"cheaper":1.137,"check":-0.185,"checked":-0.367,"checking":-0.367,"cheers":-0.655,"chennai":-1.214,"chikku":-0.973,"child":0.732,"chinese":-0.185,"choice":1.425,"choose":1.271,"christmas":-0.28,"cine":-0.521,"cinema":0.509,"claim":5.552,"class":-1.52,"clean":-0.521,"cleaning":-0.185,"click":1.713,"close":0.413,"club":3.217,"cm":2.341,"co":4.166,"code":3.44,"coffee":-0.772,"cold":-0.521,"collect":2.272,"collection":4.133,"college":-1.06,"colour":2.341,"com":2.604,"come":-2.526,"comes":-0.116,"comin":-0.878,"coming":-2.213,"comp":2.406,"company":-0.116,"competition":0.732,"complete":0.326,"completely":-0.367,"complimentary":3.217,"computer":0.578,"comuk":3.034,"confirm":-0.28,"congrats":1.243,"congratulations":3.371,"considering":-0.185,"contact":2.553,"content":2.929,"contract":1.425,"cool":-1.942,"copy":-0.185,"correct":1.425,"cos":-2.765,"cost":2.312,"costs":1.425,"could":-0.629,"couldn":-0.521,"country":1.137,"couple":-0.28,"course":-1.14,"cover":-0.185,"coz":-1.214,"cr":3.034,"crave":-0.772,"crazy":0.221,"credit":3.034,"credits":3.504,"cs":4.721,"cud":-0.185,"cum":0.732,"cup":0.509,"current":1.137,"currently":2.236,"custcare":3.034,"customer":2.737,"cut":-0.878,"cute":-0.367,"cuz":-0.521,"da":-2.487,"dad":-1.753,"daddy":-0.521,"daily":1.425,"damn":-0.367,"darlin":-1.14,"darren":-0.973,"dat":-1.976,"date":1.558,"dating":3.823,"day":-0.988,"days":0.364,"de":-1.465,"dead":-0.655,"deal":-0.367,"dear":0.006,"decide":-0.521,"decided":-0.878,"decimal":-1.06,"deep":-0.367,"definitely":0.509,"del":2.118,"deliver":-0.185,"delivery":3.13,"den":-1.666,"depends":-0.185,"derek":-0.185,"details":0.614,"dey":-0.521,"did":-1.907,"didn":-2.159,"didnt":-1.711,"die":-0.772,"died":0.326,"different":-0.772,"difficult":-1.06,"digital":2.118,"din":-0.521,"dinner":-1.871,"dint":-0.521,"direct":2.406,"directly":-0.367,"dis":-0.59,"discount":2.118,"discuss":-0.367,"disturb":-0.655,"dnt":-0.367,"do":-1.223,"doctor":-0.772,"does":-1.101,"doesn":-1.465,"doesnt":-0.878,"dog":-0.521,"dogging":3.217,"doin":-0.655,"doing":-2.686,"don":-1.684,"done":-1.003,"dont":-1.13,"door":0.172,"double":2.013,"down":-1.689,"download":0.172,"draw":2.769,"dream":0.444,"dreams":-0.772,"drink":-1.408,"drive":-1.283,"drivin":-0.185,"driving":-0.59,"drop":-0.521,"drugs":-0.772,"dude":-1.62,"due":1.137,"dun":-2.336,"dunno":-1.753,"during":0.326,"dvd":2.524,"each":1.579,"earlier":-1.06,"early":-1.62,"earth":-0.367,"easier":-0.185,"easy":0.469,"eat":-1.907,"eatin":-0.521,"eating":-0.655,"ec":3.034,"eg":3.728,"eh":-0.878,"either":1.425,"else":-0.772,"em":-0.655,"email":-0.521,"end":0.403,"ending":2.341,"ends":1.425,"energy":0.509,"england":2.524,"english":-0.367,"enjoy":0.683,"enough":-0.472,"enter":2.524,"entered":2.524,"entry":4.133,"er":0.578,"especially":-0.655,"etc":1.243,"eve":0.326,"even":-0.497,"evening":-1.283,"ever":-0.233,"every":0.926,"everybody":-0.185,"everyone":0.326,"everything":-1.666,"ex":-0.973,"exact":-0.185,"exam":-0.772,"excellent":-0.521,"except":-0.655,"excuse":-0.521,"expect":-0.185,"expecting":-0.367,"expensive":-0.185,"expires":3.504,"explain":-0.185,"extra":2.272,"eyes":-0.367,"face":-1.283,"facebook":-0.772,"fact":-0.367,"fall":0.509,"family":-1.52,"fancy":1.713,"fantastic":1.648,"far":-1.214,"fast":-0.367,"fat":-0.655,"father":-0.367,"fault":-0.521,"fb":-0.185,"feel":-2.446,"feeling":-0.31,"feels":-0.367,"felt":-0.655,"fetch":-0.185,"few":-2.072,"fifteen":-0.185,"figure":-0.367,"fill":-0.185,"film":0.444,"final":3.034,"finally":-0.447,"find":0.706,"fine":-2.313,"fingers":-0.367,"finish":-2.101,"finished":-1.348,"first":-0.568,"fixed":0.578,"flights":3.217,"flirt":2.341,"flower":0.732,"following":2.118,"fone":0.732,"food":-1.52,"for":0.297,"forever":-0.878,"forget":0.326,"forgot":-1.711,"forward":-0.185,"forwarded":1.936,"found":-0.878,"fr":-1.214,"free":2.302,"freemsg":3.91,"frens":-0.367,"fri":-0.367,"friday":-1.14,"friend":-0.022,"friends":-0.59,"friendship":-1.214,"frm":-0.973,"frnd":1.137,"frnds":-0.772,"from":1.088,"fuck":-1.711,"fucking":-1.06,"full":-1.52,"fun":0.671,"funny":-0.367,"future":1.425,"gal":-0.185,"gals":-0.185,"game":1.068,"games":3.217,"gas":-1.06,"gave":-0.973,"gay":2.118,"gb":3.034,"gbp":3.728,"gd":-1.408,"ge":-0.521,"gee":-0.521,"geeee":-0.185,"get":0.017,"gets":-0.878,"gettin":0.039,"getting":-1.087,"getzed":3.034,"gift":2.341,"girl":-0.421,"girls":0.509,"give":-0.772,"gives":-0.185,"giving":0.326,"glad":-0.521,"gn":-0.185,"go":-0.573,"god":-1.666,"goes":-1.711,"goin":-1.571,"going":-2.328,"gone":-1.283,"gonna":-2.425,"good":-1.62,"goodmorning":-1.14,"goodnight":-0.185,"google":-0.185,"got":-1.794,"goto":2.118,"gotta":-0.973,"gr":1.106,"grand":-0.185,"great":-0.507,"green":0.732,"greet":0.732,"grins":-0.772,"group":-0.521,"gt":-3.734,"guaranteed":4.56,"gud":-2.13,"guess":-0.185,"guide":-0.185,"guy":-1.666,"guys":-0.144,"gym":-0.655,"ha":-0.878,"had":-0.383,"haf":-1.62,"haha":-2.313,"hai":-0.367,"hair":-1.348,"half":0.487,"hand":-0.521,"handset":3.034,"hanging":-0.185,"happen":-1.571,"happened":-1.283,"happening":-0.367,"happens":-0.521,"happiness":-0.878,"happy":-2.041,"hard":0.326,"has":0.619,"hate":-0.185,"hav":-1.465,"have":0.035,"haven":-0.926,"havent":-1.52,"having":-1.942,"he":-3.538,"head":-1.465,"hear":-0.324,"heard":0.326,"heart":-0.655,"heavy":-0.367,"hee":-1.06,"hella":-0.185,"hello":-0.744,"help":0.891,"her":-0.834,"here":-1.072,"hey":-1.305,"hg":3.504,"hi":-0.33,"high":0.914,"him":-1.919,"hip":-0.185,"his":-1.852,"hit":0.732,"hiya":-0.521,"hl":3.99,"hmm":-1.14,"hmmm":-1.06,"ho":-0.367,"hold":-0.878,"holder":3.371,"holding":-0.367,"holiday":2.272,"holla":-0.521,"home":-2.28,"honey":-0.655,"hook":-0.185,"hop":-0.367,"hope":-1.931,"hopefully":-0.367,"hoping":-0.878,"horny":3.504,"horrible":-0.185,"hospital":-0.772,"hostel":-0.367,"hot":2.118,"hotel":0.509,"hour":-1.907,"hours":0.103,"house":-1.214,"how":-1.955,"however":0.326,"hows":-1.408,"hp":2.118,"hr":-0.521,"hrs":1.782,"http":4.315,"huh":-1.52,"hun":-0.367,"hungry":-0.185,"hunny":-0.521,"hurry":0.172,"hurt":-1.214,"hurts":-0.185,"hw":-0.521,"ice":0.326,"id":0.246,"idea":-0.367,"identifier":3.371,"idiot":0.732,"if":-1.093,"il":-0.521,"ill":-1.408,"im":-0.672,"imagine":-0.367,"imma":-0.521,"immediately":1.425,"important":0.973,"in":-1.017,"inc":3.217,"including":-0.185,"inclusive":3.034,"india":-0.079,"indian":-0.185,"info":2.811,"inform":-0.185,"information":1.83,"informed":0.732,"inside":-0.655,"instead":-0.367,"intelligent":-0.185,"interested":0.326,"internet":0.509,"interview":-0.185,"into":-0.101,"intro":-0.185,"invited":1.425,"inviting":3.217,"ip":2.118,"ipod":3.622,"is":-0.209,"ish":-0.772,"isn":-1.214,"isnt":-0.185,"it":-1.682,"its":-1.794,"itself":-0.367,"ive":-0.521,"izzit":-0.185,"january":0.509,"jay":-0.973,"jazz":-0.367,"jess":-0.185,"jesus":-0.185,"jiu":-0.367,"job":-2.009,"john":-0.655,"join":1.867,"joined":0.326,"joke":-0.521,"joking":-0.367,"joy":-0.367,"jst":0.326,"jus":-1.871,"just":0.068,"juz":-1.62,"kallis":-0.521,"kano":-0.521,"kate":-0.973,"kb":-0.367,"keep":-0.655,"keeping":-0.367,"kept":0.509,"kerala":-0.367,"key":0.732,"kick":1.425,"kind":-1.348,"kinda":0.172,"king":1.137,"kiss":-1.711,"knew":-0.772,"know":-1.311,"knows":-0.079,"knw":-0.973,"la":0.732,"ladies":1.425,"lady":-0.367,"laid":2.118,"land":3.034,"landline":3.676,"lands":3.13,"laptop":-0.973,"lar":-2.072,"last":-0.387,"late":-1.596,"later":-2.893,"latest":3.322,"laugh":0.039,"lazy":-0.521,"ldew":3.217,"ldn":3.371,"lead":-0.185,"learn":-0.367,"least":-1.14,"leave":-1.666,"leaving":-1.214,"lect":-0.521,"left":-1.249,"legal":-0.185,"leh":-1.794,"lei":-1.666,"lemme":-0.521,"less":-0.521,"lesson":-1.06,"lessons":-0.772,"let":-1.502,"lets":-0.521,"liao":-1.942,"library":-0.655,"lie":-0.185,"life":-0.973,"light":-0.878,"lik":-0.367,"like":-1.525,"liked":-0.521,"line":2.649,"linerental":3.034,"link":2.118,"list":-0.185,"listen":0.578,"listening":0.732,"little":-0.568,"live":1.558,"living":0.732,"ll":-2.371,"lmao":-0.367,"loads":-0.28,"loan":0.732,"local":2.118,"log":1.088,"login":1.936,"lol":-2.749,"london":2.118,"lonely":0.732,"long":-2.159,"longer":-0.655,"look":-0.735,"looked":-0.367,"lookin":0.732,"looking":0.039,"looks":-0.521,"lor":-3.276,"lose":0.509,"lost":0.126,"lot":-2.041,"lots":0.221,"love":-1.3,"loved":-0.772,"lovely":-1.06,"lover":0.509,"loves":-0.367,"loving":-1.465,"loyalty":3.371,"lt":-3.734,"ltd":3.91,"luck":1.019,"lucky":1.271,"lunch":-2.072,"luv":0.09,"mad":0.732,"made":-0.878,"mah":-1.06,"mail":-1.408,"make":-0.715,"makes":-1.283,"making":-1.571,"man":-0.91,"many":-1.52,"march":-0.878,"mark":-0.772,"marriage":-0.185,"marry":-0.367,"masters":-0.185,"match":1.019,"mate":-1.14,"mates":2.118,"matter":-0.185,"max":2.678,"maximize":3.371,"may":-0.655,"mayb":-0.772,"maybe":-0.568,"me":-1.824,"mean":-1.408,"means":-1.52,"meant":-0.973,"meds":-0.185,"meet":-0.74,"meetin":-0.185,"meeting":-1.871,"meh":-0.655,"member":1.936,"men":0.444,"merry":-0.521,"message":0.806,"messages":1.713,"met":0.039,"mid":0.326,"midnight":0.509,"might":-1.871,"miles":-0.185,"milk":-0.185,"min":1.638,"mind":-1.976,"mine":-1.348,"mins":2.588,"minute":1.137,"minutes":-0.421,"miss":-1.06,"missed":-0.249,"missing":-0.521,"mistake":0.172,"mite":-0.185,"mm":-0.973,"mo":-0.655,"moan":0.326,"mob":3.823,"mobile":3.244,"mobiles":3.622,"mobileupd":3.728,"moby":3.034,"mode":-0.367,"model":-0.367,"mom":-1.06,"moment":-0.655,"mon":-0.655,"monday":-0.973,"money":-1.214,"month":0.509,"months":1.019,"mood":-0.185,"more":0.115,"morning":-2.582,"morrow":-0.185,"most":-0.31,"mother":-0.367,"motorola":2.811,"move":-0.973,"movie":-0.185,"movies":-0.521,"mp":2.118,"mr":-0.079,"mrng":-0.367,"mrt":-0.521,"mrw":-0.185,"msg":1.476,"msgs":1.271,"mt":0.732,"mths":2.929,"mtmsg":3.034,"mu":-0.973,"much":-2.359,"mum":-1.283,"music":3.297,"must":-0.022,"muz":-0.772,"my":-2.286,"myself":-0.655,"na":-0.772,"nah":-0.878,"naked":0.732,"name":0.973,"national":4.064,"naughty":-0.521,"nd":2.179,"near":-0.185,"nearly":0.732,"need":-1.643,"needed":-0.185,"needs":-0.185,"net":2.118,"netcollex":3.034,"network":2.872,"neva":-1.408,"never":-1.493,"new":1.283,"news":1.174,"next":0.509,"ni":-0.878,"nice":-2.159,"nigeria":-0.521,"night":-1.011,"nights":1.137,"nite":-0.447,"no":0.043,"nobody":-0.521,"noe":-1.408,"nokia":3.792,"noon":-0.655,"nope":-1.14,"normal":0.326,"not":-1.462,"nothing":-0.521,"notice":1.425,"now":0.873,"nt":-1.283,"ntt":3.217,"num":-0.185,"number":0.306,"numbers":1.83,"nvm":-0.367,"nw":-0.185,"nxt":-0.521,"nyc":-0.185,"nyt":0.955,"of":-0.295,"off":-0.902,"offer":3.034,"offers":2.811,"office":-0.973,"official":2.118,"often":-0.185,"oh":-3.097,"ok":-2.03,"okay":-1.666,"okie":-0.878,"old":-0.185,"omg":-0.655,"omw":-0.185,"on":0.208,"once":-1.833,"one":-1.114,"ones":0.172,"online":-1.571,"only":0.607,"onto":3.034,"oops":-0.655,"open":-1.348,"operator":3.622,"opinion":-0.185,"opt":3.823,"optout":4.198,"or":1.071,"orange":3.16,"orchard":-0.772,"order":1.543,"ordered":2.118,"oredi":-0.973,"oso":-1.571,"other":-1.465,"others":-0.878,"otherwise":-0.521,"our":1.592,"out":-0.008,"outside":-1.283,"outta":-0.185,"over":-0.367,"own":-0.878,"oz":0.732,"pa":-1.711,"page":-0.367,"paid":0.326,"pain":-1.465,"paper":-0.655,"parents":-0.772,"park":-0.28,"part":0.509,"partner":2.341,"party":-1.348,"pass":0.732,"password":0.732,"past":-0.367,"pay":-0.973,"paying":0.326,"pc":2.272,"people":-0.878,"per":2.747,"person":-1.283,"personal":1.137,"pete":-0.772,"phone":1.019,"phones":2.811,"photo":1.425,"photos":-0.185,"pic":1.607,"pick":-1.62,"picked":0.732,"picking":-0.655,"pics":1.713,"pictures":-0.367,"pie":-0.185,"pig":-0.185,"pilates":-0.185,"pin":0.732,"pissed":-0.367,"pix":1.713,"pizza":-0.655,"place":-0.655,"plan":-1.833,"planned":-0.521,"planning":-0.655,"plans":-0.772,"play":0.837,"player":2.341,"players":-0.521,"playing":-0.185,"please":0.83,"pleased":0.732,"pleasure":-0.521,"plenty":-0.367,"pls":-0.623,"plus":0.326,"plz":-1.214,"pm":1.137,"po":3.034,"pobox":4.469,"point":-0.878,"points":1.761,"poly":3.91,"polys":3.034,"poor":-0.367,"possible":-0.367,"post":0.221,"posted":-0.521,"pound":2.118,"pounds":2.724,"power":-0.185,"ppl":-0.367,"ppm":4.792,"ppmx":3.034,"pray":-0.367,"present":-0.185,"press":1.137,"pretty":-0.878,"price":1.985,"princess":-1.907,"private":2.811,"prize":5.254,"prob":-0.973,"probably":-1.833,"problem":-1.871,"problems":-0.521,"process":-0.367,"project":-0.772,"promise":-0.655,"pub":-0.185,"pussy":-0.521,"put":-0.715,"putting":-0.521,"qatar":-0.185,"quality":0.509,"question":0.509,"questions":0.509,"quick":-0.655,"quite":-1.942,"quiz":3.728,"rain":-0.772,"raining":-0.185,"rakhesh":-0.655,"ran":-0.185,"random":-0.367,"rate":3.622,"rates":2.524,"rather":-0.521,"rcvd":3.371,"rd":-0.367,"re":-0.354,"reach":-0.057,"reached":-0.772,"reaching":-0.367,"read":-1.14,"reading":-0.655,"ready":-0.91,"real":0.827,"really":-2.041,"reason":-0.878,"reasons":-0.185,"receipt":1.713,"receive":2.872,"received":1.425,"receiving":1.425,"red":1.019,"redeemed":3.034,"regards":-0.185,"registered":1.648,"regret":-0.185,"released":0.732,"rem":-0.367,"remember":-1.571,"remind":-0.367,"remove":1.425,"rent":-0.772,"rental":3.622,"replied":0.732,"reply":2.196,"replying":1.936,"report":-0.185,"representative":3.034,"research":-0.185,"rest":-0.878,"return":-0.367,"reveal":3.034,"revealed":3.034,"reward":3.217,"ride":-0.185,"right":-1.604,"ring":0.395,"ringtone":4.369,"ringtones":3.217,"rite":-1.14,"road":-0.521,"rock":0.039,"roger":-0.185,"role":-0.367,"romantic":0.732,"room":-1.871,"roommate":-0.367,"rose":-0.367,"round":0.326,"row":2.437,"rply":2.341,"rs":-0.521,"ru":-0.367,"run":-1.408,"running":0.732,"rush":-0.185,"sad":-1.348,"sae":3.91,"safe":-0.878,"said":-2.545,"salary":-0.367,"sale":1.425,"same":-1.545,"sat":-0.973,"saturday":1.088,"savamob":3.034,"save":0.326,"saw":-1.62,"say":-2.686,"saying":-1.348,"says":-1.753,"scared":-0.185,"sch":-1.465,"school":-1.465,"scream":-0.367,"sea":-1.14,"search":0.126,"season":0.732,"second":-1.348,"secret":1.425,"see":-0.462,"seeing":-0.772,"seen":-0.772,"selected":2.811,"self":0.326,"sell":0.172,"selling":0.732,"semester":-0.521,"send":0.844,"sending":0.444,"sense":-0.521,"sent":-0.159,"sept":2.118,"serious":-0.367,"seriously":-0.367,"service":4.287,"services":3.217,"set":-0.367,"sex":2.629,"sexy":1.936,"sha":-0.185,"shall":-1.571,"share":-0.367,"she":-3.064,"shirt":-0.367,"shit":-1.178,"shop":0.039,"shopping":-0.28,"short":-0.521,"should":-1.155,"shouldn":-0.367,"show":-0.022,"shower":-0.973,"shows":2.118,"shuhui":-0.367,"sick":-0.655,"side":-1.14,"sighs":-0.367,"sign":1.137,"silent":-0.521,"sim":1.137,"simple":0.039,"simply":0.732,"since":-0.612,"sing":0.732,"single":0.509,"singles":3.034,"sir":-1.833,"sis":-1.283,"sister":-0.772,"sit":-0.367,"sitting":-0.772,"situation":-0.521,"sk":3.217,"skype":-0.185,"slave":-0.772,"sleep":-2.336,"sleeping":-1.283,"slept":-0.521,"slow":0.326,"slowly":-0.367,"small":-0.655,"smile":-1.666,"smiling":-0.878,"smoke":-0.878,"sms":2.044,"smth":-1.14,"sn":0.509,"snow":-0.772,"so":-1.607,"social":-0.367,"sofa":-0.185,"some":-1.596,"somebody":-0.079,"someone":0.357,"somethin":-0.185,"something":-2.686,"sometime":-0.185,"sometimes":-0.185,"somewhere":-0.521,"song":-0.521,"songs":-0.185,"sony":2.118,"sonyericsson":3.034,"soon":-1.327,"sooner":-0.185,"sore":-0.185,"sorry":-1.677,"sort":-0.185,"sound":0.039,"sounds":-0.655,"south":-0.367,"sp":3.371,"space":0.326,"speak":0.081,"special":1.019,"specially":3.504,"spend":-0.878,"spending":-0.185,"spent":-0.655,"ss":3.034,"st":1.425,"stand":-0.521,"standard":3.034,"start":0.426,"started":-1.283,"starting":1.425,"starts":0.914,"statement":2.678,"station":0.326,"stay":-0.079,"staying":-0.772,"std":3.217,"still":-1.736,"stock":-0.185,"stop":2.471,"stoptxt":3.034,"store":1.648,"story":-0.772,"street":0.578,"strong":0.509,"study":-0.878,"studying":-0.772,"stuff":-1.437,"stupid":-0.772,"style":-0.367,"sub":2.341,"subs":2.118,"subscriber":3.034,"subscription":3.217,"sucks":-0.521,"suite":3.217,"sum":-0.185,"sun":-1.283,"sunday":-0.521,"sunshine":2.524,"sup":-0.521,"super":1.425,"support":0.578,"supposed":-0.878,"sura":-0.185,"sure":-2.582,"surely":-0.185,"surprise":1.137,"sw":3.034,"sweet":-1.753,"swing":-0.878,"swt":-0.367,"system":-0.367,"ta":0.172,"take":-1.003,"taken":-0.185,"takes":0.509,"takin":-0.185,"taking":-0.521,"talk":-0.655,"talking":-0.973,"tampa":-0.367,"tat":-0.367,"tc":2.272,"tea":-0.367,"teach":-0.185,"team":1.137,"tear":-0.367,"teasing":-0.185,"teeth":-0.185,"tel":-0.28,"tell":-1.172,"telling":-1.06,"tells":1.137,"ten":0.039,"tenerife":3.034,"terms":2.118,"test":-1.465,"text":1.69,"texting":0.732,"texts":1.83,"th":0.221,"than":-1.283,"thangam":-0.185,"thank":-1.666,"thanks":-0.204,"thanx":-1.794,"that":-2.004,"thats":-2.009,"the":-0.262,"their":-0.28,"them":-1.428,"themob":3.034,"then":-1.711,"there":-1.27,"these":0.262,"they":-0.785,"thing":-1.794,"things":-2.159,"think":-2.497,"thinkin":-0.521,"thinking":-1.348,"thinks":1.648,"this":0.383,"thk":-2.101,"tho":-1.465,"those":-1.753,"though":-1.794,"thought":-1.596,"throat":-0.185,"through":-1.06,"thru":-0.367,"tht":-0.655,"thts":-0.521,"thurs":1.425,"ticket":0.509,"tickets":0.914,"til":-1.62,"till":0.126,"time":-1.007,"times":-1.62,"tired":-1.14,"tm":-0.185,"tmr":-1.666,"to":0.297,"today":-0.664,"todays":3.217,"together":-1.52,"told":-2.264,"tomo":-1.348,"tomorrow":-0.69,"tone":4.469,"tones":4.133,"tonight":-1.666,"tonite":-0.655,"too":-2.348,"took":-1.283,"top":2.198,"torch":-0.367,"tot":-1.62,"touch":-0.367,"tough":-0.185,"tour":1.425,"towards":-0.521,"town":-0.521,"track":-0.367,"train":-0.367,"training":-0.655,"travel":0.732,"treat":-1.14,"tried":2.604,"trip":0.039,"trouble":-0.655,"true":0.395,"trust":-0.367,"truth":-0.655,"try":-0.462,"trying":0.039,"ts":3.622,"tscs":3.034,"ttyl":-0.185,"tuesday":-0.185,"tuition":-0.367,"turn":0.732,"turns":-0.521,"tv":0.652,"twice":-0.367,"two":-1.62,"txt":3.483,"txtauction":3.034,"txting":2.341,"txts":3.504,"tyler":-0.521,"type":-0.973,"ugh":-0.973,"uk":4.56,"umma":-0.521,"un":2.341,"uncle":-0.878,"under":-0.367,"understand":-1.06,"uni":-0.185,"unique":1.425,"unless":-0.878,"unlimited":1.985,"unsold":-0.185,"unsub":3.217,"unsubscribe":4.064,"until":-0.01,"up":-1.274,"update":2.013,"ur":0.739,"urgent":3.535,"urself":-0.655,"us":-0.257,"use":0.326,"used":-1.214,"user":3.217,"usf":-1.06,"using":0.444,"usual":-0.367,"usually":-0.367,"valentine":0.326,"valentines":0.326,"valid":3.91,"vary":3.034,"ve":-0.804,"very":-1.689,"via":0.444,"video":3.417,"vikky":-0.185,"visit":1.019,"vl":-0.521,"voice":-0.655,"vomit":-0.185,"vote":0.509,"voucher":3.44,"vouchers":3.823,"wa":1.713,"wait":-1.732,"waiting":0.636,"wake":-1.666,"waking":-0.185,"walk":-0.447,"walking":-0.521,"wan":-1.283,"wana":-0.772,"wanna":0.469,"want":-0.447,"wanted":-1.465,"wants":-0.772,"wap":3.504,"warm":0.509,"was":-1.613,"wasn":-0.973,"waste":-0.367,"wat":-2.264,"watch":-1.711,"watching":-1.794,"water":-0.772,"wats":-0.367,"way":-2.159,"wc":3.622,"we":-0.415,"wear":-0.367,"wearing":-0.185,"weather":-0.521,"website":0.326,"wed":0.509,"wednesday":-0.521,"weed":-0.521,"week":1.16,"weekend":0.46,"weekends":1.713,"weekly":4.198,"weeks":1.713,"weight":-0.367,"welcome":1.895,"well":-1.743,"wen":-1.348,"went":-2.159,"were":-0.902,"what":-1.61,"whatever":-1.14,"whats":-0.28,"when":-1.661,"whenever":-0.973,"where":-2.425,"wherever":-0.185,"whether":-0.367,"which":-0.826,"while":-0.472,"white":-0.185,"who":0.387,"whole":-1.14,"whom":-0.185,"why":-0.636,"wid":0.732,"wif":-1.666,"wife":-0.185,"wil":-1.408,"will":-0.553,"willing":0.326,"win":3.565,"wine":-0.878,"winner":3.622,"wish":-0.91,"wit":-1.06,"with":0.362,"within":1.019,"without":-1.408,"wiv":0.732,"wk":1.985,"wkly":3.371,"wks":1.137,"woke":-0.521,"woman":0.732,"won":2.203,"wonder":-0.973,"wonderful":-1.14,"wondering":-0.772,"wont":-1.794,"word":1.936,"words":-1.465,"work":-1.604,"workin":-0.521,"working":-1.794,"works":-0.367,"world":-1.06,"worried":-0.655,"worry":-1.571,"worse":-0.521,"worth":2.118,"wot":-0.926,"would":-1.081,"wouldn":-0.367,"wow":0.326,"wq":3.371,"write":-0.367,"wrong":-0.772,"wun":-0.521,"www":4.859,"wx":3.034,"wylie":-0.185,"xchat":3.034,"xmas":2.213,"xx":1.282,"xxx":0.878,"xxxx":-0.185,"xy":0.865,"ya":-2.213,"yahoo":0.509,"yan":-0.367,"yar":-1.14,"yeah":-2.159,"year":-0.715,"years":0.144,"yep":-0.973,"yes":-0.041,"yest":-0.367,"yesterday":-0.133,"yet":-1.032,"yetunde":-0.185,"yijue":-0.185,"ym":-0.185,"yo":-1.833,"yoga":-0.521,"yogasana":-0.185,"you":-0.542,"your":0.771,"yours":1.676,"yourself":-1.52,"yr":2.406,"yrs":1.579,"yup":-2.041}
+# Additional explanations for local checks. Domain affiliation does not imply safety.
+AGENCIES = {
+ 'tuwaiq.edu.sa': ('طويق', ['tuwaiq']), 'absher.sa': ('أبشر',['absher']),
+ 'iam.gov.sa': ('النفاذ الوطني',['nafath']), 'splonline.com.sa':('سبل',['splonline','saudipost']),
+ 'alrajhibank.com.sa':('مصرف الراجحي',['alrajhibank']), 'alahli.com':('البنك الأهلي السعودي',['alahli']),
+ 'stc.com.sa':('الاتصالات السعودية',['mystc']), 'my.gov.sa':('المنصة الوطنية',['mygovsa'])}
+
+
+def regional_link(host,value,signs,facts):
+    import re
+    for zone,(org,aliases) in AGENCIES.items():
+        if host==zone or host.endswith('.'+zone):
+            facts.append('نطاق معروف • '+org+' ('+zone+'). تحقّق من الصفحة عند طلب معلومات حساسة.')
+            return
+    tokens=host.translate(str.maketrans('015','ols')).replace('-','')
+    for zone,(org,aliases) in AGENCIES.items():
+        if any(word in tokens for word in aliases):
+            signs.append('يشبه العنوان اسم '+org+'، لكنه خارج النطاق المرجعي '+zone+'. افتح التطبيق الرسمي مباشرة.')
+            break
+    if re.search(r'(?:^|[./_?=-])(?:log[io]n|secure|verify|reset|signin|account|update|recovery|billing|wallet|auth)(?:[./_?=&-]|$)',value.lower()):
+        if any(host.endswith('.'+zone) for zone in ('pages.dev','workers.dev','weebly.com','vercel.app','web.app','netlify.app','github.io','firebaseapp.com','wixsite.com','glitch.me','blogspot.com','weeblysite.com','surge.sh')):
+            signs.append('رابط دخول أو تحقق على مساحة استضافة مشتركة. راجع هوية الجهة قبل إدخال بياناتك.')
+    if re.search(r'\.(?:pdf|docx?|jpe?g|png|xlsx?|txt)\.(?:exe|msi|bat|cmd|js|vbs|scr|lnk|apk)(?:$|[?#])',unquote(value),re.I):
+        signs.append('يشير العنوان إلى تنزيل بامتداد مزدوج قد يخفي برنامجًا.')
+
+
+def extra_message(value):
+    clean=normalize_message(value)
+    alerts=[]
+    if not re.search(r'لا (?:تدفع|ترسل|تحول|تضغط|توافق)|احذر|توعيه|تحذير من',clean):
+        for subject,task,reason in [
+          (r'نفاذ|ابشر|النفاذ',r'وافق|اقبل|اعتمد|صادق|تاكيد الطلب|قبول الطلب','طلب اعتماد عملية هوية رقمية. ارفض أي طلب لم تبدأه بنفسك.'),
+          (r'سبل|شحن|طرد|ارامكس|ناقل|التوصيل',r'سدد|تسديد|ادفع|دفع|تحديث العنوان|معلق|استكمل|مطلوب|حول|تاكيد عنوان|ادخل بيانات|رسوم.{0,16}(?:رابط|الان)','رسالة شحن تطلب رسومًا أو تعديل العنوان. راجع الطلب من تطبيق الناقل.'),
+          (r'وظيف|توظيف|رواتب|دوام|عمل عن بعد|راتب',r'رسوم|عربون|مقدم|ادفع|ايداع|تفعيل المحفظه','طلب مبلغ مقابل فرصة عمل. تحقّق من الجهة قبل الدفع.'),
+          (r'جايز|جائز|ربحت|فوز|فزت|هدية|هديه|مكافاه',r'ادخل|استلم|رسوم|اضغط|بياناتك|تسجيل','وعد بمكافأة مقابل إجراء أو بيانات. لا تسجّل عبر الرسالة.'),
+          (r'بطاق|البنك|مصرف|الراجحي|الاهلي|حسابك',r'مجمد|ايقاف|اغلاق|تعليق|تحديث فوري|حدث بيانات|رابط التفعيل','تنبيه حساب يضغط عليك للتصرف. اتصل بالرقم على بطاقتك.'),
+          (r'واتساب|واتس|الخاص',r'صور البطاقه|الوجهين|صوره الهويه|صوره هويتك','طلب مستندات شخصية عبر محادثة. لا تشاركها.')]:
+            if re.search(subject,clean) and re.search(task,clean):
+                alerts.append(reason)
+        if re.search(r'(?:دز|عط|عطني|هاته|رسل|ارسل|طرش|حول|علمنا|ابعث|ابي|بغيت|نبي|عطنيه)\w*.{0,44}(?:الارقام السته|الرقم اللي وصلك|رمز الدخول|كود نفاذ|رمز نفاذ|الرقم خلف البطاقه|الثلاث ارقام|رمز التوثيق|رمز الصراف)',clean):
+            alerts.append('طلب مشاركة رمز دخول أو أرقام تحقق خاصة.')
+    body=re.split(r'\r?\n\r?\n',value,1)[-1] if re.search(r'(?im)^from:',value) else value
+    terms=set(re.findall('[a-z]{2,}',body.lower()))
+    if sum(SMS_WEIGHTS.get(w,0) for w in terms)>4.5 and sum(SMS_WEIGHTS.get(w,0)>0.6 for w in terms)>=3:
+        alerts.append('صياغة النص الإنجليزي تشبه رسائل مزعجة في نموذج الرسائل القصيرة.')
+    if re.search(r'(?im)^from:',value):
+        headers=re.split(r'\r?\n\r?\n',value,1)[0]
+        def domain(field):
+            m=re.search('(?im)^'+field+r':[^\n]{0,250}@([a-z0-9.-]+)',headers)
+            return m[1].lower() if m else ''
+        if domain('from') and domain('reply-to') and domain('from')!=domain('reply-to'):
+            alerts.append('نطاق الردّ مختلف عن نطاق المرسل. تحقّق من العنوانين قبل الردّ.')
+        if re.search(r'(?im)^authentication-results:[^\n]{0,480}(?:spf|dkim|dmarc)=fail',headers):
+            alerts.append('تذكر ترويسات البريد فشل اختبار مصادقة. لم نتحقق من مصدر الترويسات.')
+    return alerts
+
+
+
+def check_url(value, signs):
+    """فحص بنية العنوان فقط، بلا اتصال بالموقع."""
+    if len(value) > 2048 or re.search(r"[\s\\\x00-\x1f\x7f]", value):
+        raise ValueError("الرابط طويل أو يحتوي مسافات أو رموزًا غير صالحة.")
+    if not re.match(r"(?i)^[a-z][a-z0-9+.-]*://", value):
+        value = "https://" + value.removeprefix("//")
+    try:
+        parsed = urlsplit(value)
+        host = (parsed.hostname or "").removesuffix(".").encode("idna").decode("ascii").lower()
+        port = parsed.port
+        if parsed.scheme not in ("http", "https") or not host or port == 0:
+            raise ValueError
+    except (UnicodeError, ValueError):
+        raise ValueError("استخدم رابط HTTP أو HTTPS صحيحًا.") from None
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address:
+        signs.append("يستخدم الرابط عنوان IP مباشرًا بدل اسم موقع.")
+    elif (len(host) > 253 or "." not in host or host.split(".")[-1].isdigit()
+          or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part)
+                 for part in host.split("."))):
+        raise ValueError("تحقق من اسم الموقع، مثل example.org.")
+    if parsed.username is not None:
+        signs.append("يتضمن العنوان بيانات قبل علامة @ قد تخفي الوجهة الحقيقية.")
+
+    if host in {"bit.ly", "tinyurl.com", "t.co", "is.gd", "rb.gy"}:
+        signs.append("الرابط مختصر ولا تظهر وجهته النهائية.")
+    if host.count(".") >= 5 and not address:
+        signs.append("يضم اسم الموقع مستويات فرعية كثيرة.")
+    if unquote(parsed.path).lower().endswith((".exe", ".scr", ".bat", ".msi", ".apk", ".ps1")):
+        signs.append("يشير المسار إلى ملف قابل للتثبيت أو التنفيذ.")
+    private = (parsed.username is not None or (address and not address.is_global)
+               or host.endswith((".local", ".internal", ".localhost", ".lan", ".home.arpa")))
+    return value, host, not (private or link_has_sensitive_data(value))
+
+
+class FileScan:
+    """Hash every byte. Keep a bounded sample in memory for static inspection."""
+    def __init__(self):
+        self.h = hashlib.sha256()
+        self.size = 0
+        self.buffer = bytearray()
+        self.head = b""
+        self.tail = b""
+        self.macro = False
+        self.active = False
+
+    def add(self, chunk):
+        piece = bytes(chunk)
+        self.h.update(piece)
+        self.size += len(piece)
+        if self.size <= 25 * 1024 * 1024:
+            self.buffer.extend(piece)
+        elif len(self.buffer) > 2097152:
+            del self.buffer[2097152:]
+        if not self.head:
+            self.head = piece[:512]
+        window = self.tail + piece
+        self.macro |= b"vbaProject.bin" in window
+        if self.head.startswith(b"%PDF-"):
+            self.active |= any(t in window for t in (b"/JavaScript", b"/Launch", b"/OpenAction"))
+        self.tail = window[-32:]
+
+    def finish(self, name):
+        signs = []
+        facts = [f"حُسبت بصمة SHA-256 من كامل الملف ({self.size:,} بايت) دون تشغيله."]
+        ext = Path(name.lower()).suffix
+        data = self.head
+        formats = [
+            (b"%PDF-", "PDF", ".pdf"),
+            (b"\x89PNG\r\n\x1a\n", "PNG", ".png"),
+            (b"\xff\xd8\xff", "JPEG", ".jpg .jpeg .jpe .jfif"),
+            (b"GIF8", "GIF", ".gif"),
+            (b"BM", "BMP", ".bmp"),
+            (b"PK", "ZIP", ".zip .docx .docm .xlsx .xlsm .pptx .pptm .odt .ods .odp .epub .apk .jar .aab .ipa .xpi .vsix .whl"),
+            (b"Rar!\x1a\x07", "RAR", ".rar"),
+            (b"7z\xbc\xaf\x27\x1c", "7-Zip", ".7z"),
+            (b"\x1f\x8b", "GZIP", ".gz .tgz .svgz"),
+            (b"MZ", "Windows", ".exe .dll .scr .sys .com .ocx .cpl"),
+            (b"\x7fELF", "ELF", ".elf .so .bin"),
+            (b"#!", "Script", ".py .sh .rb .pl .js"),
+            (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "OLE", ".doc .xls .ppt .msi .msg .docx .xlsx .pptx"),
+            (b"fLaC", "FLAC", ".flac"),
+            (b"OggS", "Ogg", ".ogg .ogv .oga .opus"),
+            (b"ID3", "ID3", ".mp3 .aac"),
+            (b"\x1a\x45\xdf\xa3", "Matroska / WebM", ".mkv .webm .mka"),
+            (b"\0asm", "WebAssembly", ".wasm"),
+        ]
+        kind = next((k for sig,k,_ in formats if data.startswith(sig)), "")
+        if data[:4] == b"RIFF":
+            kind = {b"WEBP":"WebP", b"WAVE":"WAV", b"AVI ":"AVI"}.get(data[8:12], "RIFF")
+        elif data[4:8] == b"ftyp":
+            kind = "ISO Media"
+        if kind:
+            facts.append("الترويسة تشير إلى صيغة " + kind + ".")
+        elif not self.size:
+            facts.append("الملف فارغ ولا يوجد محتوى لتحليله.")
+        else:
+            facts.append("لا تتوفر مطابقة مؤكدة للترويسة. شمل الفحص البصمة والاسم والمؤشرات العامة.")
+        expected = {k for _,k,extensions in formats if ext in extensions.split()}
+        if expected and kind not in expected and ext in {
+                ".pdf",".png",".jpg",".jpeg",".gif",".zip",".rar",".7z",".docx",".xlsx",".pptx",".apk",".wasm"}:
+            signs.append("ترويسة الملف لا تطابق الامتداد المعلن.")
+        runnable = set(".exe .msi .com .scr .cmd .bat .ps1 .vbs .js .hta .apk .jar .lnk .dll .sh .py .cpl .wsf .msix .deb .rpm .appimage .reg .dmg .pkg .ipa .aab .wasm".split())
+        if ext in runnable:
+            signs.append("هذا النوع قد يشغّل تعليمات أو يُثبّت برامج. تحقّق من مصدره.")
+            if Path(name.lower()[:-len(ext)]).suffix in {".pdf",".jpg",".doc",".docx",".png",".txt",".mp4"}:
+                signs.append("الاسم يجمع امتداد مستند أو وسائط مع امتداد تنفيذي.")
+        elif kind in {"Windows","ELF","Script","WebAssembly"}:
+            signs.append("الملف قد يحتوي تعليمات قابلة للتنفيذ حتى مع غياب امتداد تنفيذي.")
+        if "\u202e" in name:
+            signs.append("يحتوي الاسم على رمز يغيّر اتجاه عرض حروفه.")
+        if self.active:
+            signs.append("يحتوي مستند PDF على إشارة لإجراء تفاعلي أو تلقائي.")
+        if self.macro or ext in {".docm",".xlsm",".pptm"}:
+            signs.append("قد يحتوي المستند على وحدات ماكرو.")
+        clue = language_risk(name)
+        if clue:
+            signs.append(clue)
+        digest = self.h.hexdigest()
+        strong, members = deep_file(name, bytes(self.buffer), self.size == len(self.buffer), signs, facts)
+        added,hosts,urls=attached_signals(name,bytes(self.buffer),signs,facts)
+        strong.extend(added)
+        paths=[hashlib.sha256(item.encode()).hexdigest() for item in urls]
+        self.buffer.clear()
+        level, title, advice = risk_summary('file', name, digest, signs, facts, strong)
+        return json.dumps(dict(level=level,title=title,advice=advice,signs=signs,
+            facts=facts,digest=digest,members=members,hosts=hosts,paths=paths,parents=parent_hosts(hosts),status="يمكنك فتح تقرير البصمة دون رفع الملف."))
+
+
+import unicodedata
+
+def normalize_message(text):
+    text = unicodedata.normalize("NFKC", text).casefold()
+    text = "".join(c for c in text if unicodedata.category(c) not in ("Mn", "Cf"))
+    text = text.translate(str.maketrans("أإآٱىؤئکة", "اااايويكه")).replace("ـ", "")
+    text = re.sub(r"(.)\1{2,}", r"\1", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def message_evidence(text):
+    """Detect a request and the thing requested in the same short context."""
+    clean = normalize_message(text)
+    secret = (r"(?:رمز(?:ك|كم)?|كود(?:ك|كم)?|(?:كلمه|كلمات|رقم|الرقم|الارقام) (?:ال)?(?:مرور|سر|سري)|"
+              r"باس ?ورد|باسوورد|بيانات (?:الدخول|البطاقه)|ارقام البطاقه|رموز الدخول|"
+              r"otp|password|passcode|pin|verification code|security code|2fa|cvv|code|recovery phrase)")
+    request = (r"(?:اعط(?:نا|يني|ني|وني|ي|ونا|ه|هم|يه|يك|يهم)?|عط(?:نا|يني|ني|وني|ي|ونا|ه|هم|يه)?|هات(?:ي|وا)?|"
+               r"ارسل(?:ي|وا|ه|ها|نا|ولي|لي|لنا)?|ابعت(?:لي|وا|ي)?|ابعث(?:لي|وا|ي)?|دز(?:لي|ي|لنا)?|"
+               r"طرش(?:لي|ي|لنا)?|حول(?:ي|لي)?|شارك(?:ني|نا|ي|ه|وا)?|ادخل(?:ي|وا)?|اكتب(?:ي|وا)?|"
+               r"زود(?:ني|نا)|قول(?:ي|وا)?|نبي|ابي|ابغي|ابغى|احتاج|نحتاج|محتاج|ارسال|مطلوب|"
+               r"give|send|forward|share|provide|enter|tell|type|paste|submit|reply with|need|want|what is|what's)")
+    negate = (r"(?:لا|ولا|لات|لن|ما|ممنوع|تجنب|احذر من|حذار من|اياك ان|لازم ما|لا تقم ب|لا تقم|"
+              r"never|do not|don['’]?t|should not|will not|won['’]?t|must not|avoid|not to|don't ever)")
+    protect = re.compile(r"\b"+negate+r"\s*(?:ان |ب)?(?:ت|ي|ن)?"+request+r"\b")
+    ask = re.compile(r"\b(?:ف|و)?(?:ت)?"+request+r"\b")
+    target = re.compile(r"\b(?:ال)?"+secret+r"\b")
+    explicit = re.compile(r"\b(?:ال)?(?:رمز|كود|code)\b")
+    context = re.compile(r"بريد|ايميل|الالكتروني|الجوال|الموبايل|التحقق|الدخول|حساب|المصادق|الواتس|اللي (?:جا|وص)|وصلك|الرساله|التاكيد|البنك|بطاق|التفعيل|السري|sms|email|login|phone|verif|bank|texted|sent|sign.in|digit|account|security|authenticat|whatsapp|otp|2fa")
+    ordinary = re.compile(r"برمج|بايثون|المشروع|خصم|الخصم|كوبون|البريدي|مصدر|لعبه|دعوه|source|python|discount|coupon|promo|postal|zip code|programming|project")
+    findings = []
+    for phrase in re.split(r"[.!؟?؛;،,]+",clean):
+        phrase = protect.sub(" ",phrase)
+        verbs = list(ask.finditer(phrase))
+        for token in target.finditer(phrase):
+            zone = phrase[max(0,token.start()-52):token.end()+56]
+            if explicit.fullmatch(token.group()) and ordinary.search(zone) and not re.search(r"التحقق|التفعيل|اللي وصلك|verification|otp",zone):
+                continue
+            if not any(-64 <= v.start()-token.start() <= 48 for v in verbs):
+                continue
+            if explicit.fullmatch(token.group()) and not context.search(zone):
+                if not re.search(r"الرمز|الكود|رمزك|كودك|the code|your code",zone):
+                    continue
+            findings.append("طلب مشاركة رمز أو بيانات دخول، وقد يُستخدم ذلك للاستيلاء على الحساب.")
+            break
+    threat = re.search(r"\b(?:(?:رح|راح|بن|سوف|ب|ح|س|سوف ن|سوف ا)?\s*(?:ن|ا|ي|ه)?(?:نهكر|هكر|اخترق|خترق|نخترق|اهكر|هنكر|افضح|نفضح|نسرب|انشر|ننشر)(?:ك|كم|حسابك| صورك| حسابك| بياناتك)|(?:بن|رح |راح )?(?:نقفل|نحذف|نوقف|نبند) حسابك|(?:i|we)(?:['’]ll| will| can| are going to) (?:hack|leak|expose|blackmail|delete|lock) (?:you|your))\b",clean)
+    if threat:
+        findings.append("تهديد بالاختراق أو الإضرار بالحساب للضغط عليك.")
+    if re.search(r"(?:ادفع|حول|حوّل|سدد|pay|transfer|send money).{0,55}(?:رسوم|الشحن|جايزه|الجائزه|غرامه|فورا|bitcoin|gift cards?|immediately|fine|fee)",clean):
+        findings.append("طلب مالي مرتبط بالاستعجال أو برسوم غير متوقعة.")
+    if re.search(r"(?:اضغط|افتح|سجل دخول|حدث بياناتك|click|verify|sign in).{0,70}(?:فورا|عاجل|اغلاق|تعليق|موقوف|جايزه|جائزه|suspend|urgent|now|prize)",clean):
+        findings.append("دعوة لاتخاذ إجراء سريع تحت ضغط أو مقابل جائزة.")
+    if not findings and re.search(r"\b(?:رمز|كود|الرمز|الكود|otp)\b.{0,18}(?:تحقق|تاكيد|تفعيل|الدخول|الامان|البريد|الايميل|الجوال)",clean) and re.search(r"\b(?:وين|فين|كم|وش|اريده|اريد|عايز|بدي|اريدك|ممكن|ارسلوا)\b",clean) and not re.search(r"\b(?:كيف|وين احصل|لا ترسل|لا تعطي|لا تشارك)\b",clean):
+        findings.append("طلب مشاركة رمز أو بيانات دخول، وقد يُستخدم ذلك للاستيلاء على الحساب.")
+    findings.extend(extra_message(text))
+    findings.extend(message_context(text))
+    return list(dict.fromkeys(findings))
+
+
+def message_verdict(text, signs):
+    clues = message_evidence(text)
+    asks = any(s.startswith("طلب مشاركة") for s in clues)
+    threatens = any(s.startswith("تهديد") for s in clues)
+    if asks or threatens:
+        if asks and threatens:
+            title = "خطر مرتفع • طلب رمز وتهديد بالاختراق"
+        elif asks:
+            title = "خطر مرتفع • طلب بيانات حساسة"
+        else:
+            title = "خطر مرتفع • تهديد أو ابتزاز"
+        return "danger", title, "لا ترسل أي رمز ولا تردّ على التهديد. احفظ الدليل واحظر المرسل وبلّغ عنه. إن شاركت الرمز، أمّن حسابك فورًا من التطبيق الرسمي."
+    if signs:
+        return "warn", "رسالة تستدعي الحذر", "لا تضغط على الروابط أو تحوّل أموالًا. تحقّق من المرسل عبر وسيلة مستقلة."
+    return "neutral", "لم نرصد نمط احتيال واضحًا", "لا يمكن تأكيد هوية المرسل من النص وحده. لا تشارك كلمات المرور أو رموز التحقّق."
+
+
+def message_links(value):
+    candidates = re.findall(r"(?i)(?<![\w@.-])(?:https?://[^\s<>]+|(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}(?::\d+)?(?:/[^\s<>]*)?)", value)
+    return list(dict.fromkeys(u.rstrip(".,،!؟)]}؛'\"") for u in candidates))[:10]
+
+
+
+def message_hosts(value):
+    hosts = []
+    for link in message_links(value):
+        try:
+            _, host, _ = check_url(link, [])
+            hosts.append(host)
+        except ValueError:
+            continue
+    return list(dict.fromkeys(hosts))
+
+
+def inspect_local(kind, value, data):
+    signs, facts = [], []
+    possible = True
+    digest = ""
+    clue_text = value
+    if not value or len(value) > 10000:
+        raise ValueError("أدخل قيمة غير فارغة حتى 10,000 حرف.")
+    if kind == "url":
+        value, host, possible = check_url(value, signs)
+        facts.append("المضيف الفعلي هو " + host + " • لم نفتح الموقع.")
+    elif kind == "hash":
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", value):
+            raise ValueError("بصمة SHA-256 تتطلب 64 خانة من 0 إلى 9 أو من a إلى f.")
+        digest = value.lower()
+        facts.append("البصمة بصيغة SHA-256 صحيحة. لا تكفي الصيغة للحكم على المحتوى.")
+        clue_text = ""
+    elif kind == "message":
+        possible = False
+        facts.append("حُلّلت الكلمات محليًا دون إرسال الرسالة أو فتح روابطها.")
+        signs.extend(message_evidence(value))
+        for link in message_links(value):
+            try:
+                check_url(link, signs)
+            except ValueError:
+                signs.append("تعذّر التحقق من بنية رابط داخل الرسالة.")
+    else:
+        raise ValueError("نوع الفحص غير معروف.")
+    clue = "" if kind=="message" and advice_only(value) else language_risk(clue_text)
+    if clue:
+        signs.append(clue)
+    return list(dict.fromkeys(signs)), facts, digest, value, possible
+
+
+def verdict(signs, bad, suspect, kind):
+    if bad:
+        return "danger", "رصدت محركات تهديدًا", "تجنّب فتح العنصر واعرض التقرير على مختص."
+    elif suspect or signs:
+        return "warn", "مؤشرات تستدعي الحذر", "توقّف وتحقّق من المصدر عبر قناة موثوقة قبل المتابعة."
+    elif kind == "hash":
+        return "unknown", "النتيجة غير حاسمة", "لا تكفي البصمة وحدها للحكم على سلامة الملف. راجع نتائج المطابقة أدناه."
+    else:
+        return "neutral", "لم تظهر مؤشرات واضحة", "هذا لا يضمن السلامة. تحقّق من المرسل وافحص الملفات بمضاد فيروسات محدّث."
+
+
+
+def browser_scan(kind, value, data):
+    try:
+        signs, facts, digest, value, _ = inspect_local(kind, value.strip(), bytes(data))
+        strong, hosts, urls = inspect_links(kind, value, signs, facts) if kind != 'hash' else ([], [], [])
+        level, title, advice = risk_summary(kind, value, digest, signs, facts, strong)
+        paths = [hashlib.sha256(url.encode()).hexdigest() for url in urls]
+        return json.dumps(dict(level=level, title=title, advice=advice, hosts=hosts, paths=paths, parents=parent_hosts(hosts),
+            signs=signs, facts=facts, digest=digest,
+            status="لم نرسل أي بيانات. يمكنك مراجعة التقرير الخارجي بنفسك." if kind != 'message' else 'تظل الرسالة في متصفحك.'))
+    except ValueError as problem:
+        return json.dumps(dict(error=str(problem)))

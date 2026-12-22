@@ -1,0 +1,66 @@
+<!doctype html><html hidden lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-HM1pF4kKzGbB7MEFUkRDNR8D6yjbzZMaMa6qn4dTCL3JzaslusDqR/qBJBP0ByY7' 'sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx' 'sha384-r1ru3tcf6FhnCFR4B7pIFG+BhFF9LlFtz/P1y4pblWn3AGs9y3lBx5SKLNf4+rED'; style-src 'sha384-wItozJ9bMV2pdD/pknV7rOQvi+ZkYy/2ISftbv48ojM+/dylaVWofdbhn/W7JRpo'; worker-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; script-src-attr 'none'; style-src-attr 'none'; require-trusted-types-for 'script'; trusted-types default"><link rel='icon' href='./shield.svg'><title>Mirsad · Local scanner</title>
+<style>*{box-sizing:border-box}body{margin:auto;width:min(92%,950px);color:#ecf8ff;background:#081723;font:17px/1.6 system-ui}header,nav,.line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:15px 0}header,.line{border-bottom:1px solid #294254}a,em{color:#51e5c7;font-style:normal}img{width:45%;float:right}h1{line-height:1.2;font-size:clamp(32px,4vw,52px);margin-top:60px}form,section{clear:both;border-radius:20px;border:1px solid #294254;padding:20px;background:#102332;margin:35px 0}input,button,textarea{font:inherit;padding:12px;color:inherit;border:1px solid #385366;border-radius:12px;background:#091925;max-width:100%}button{cursor:pointer;flex:1;font-weight:bold}textarea{width:100%}button[aria-pressed=true],button:hover{background:#173e43;color:#51e5c7}p,small{color:#b9ceda}#run{background:#51e5c7;color:#081723;margin-top:14px;width:100%}#result{overflow-wrap:anywhere}.warn{color:#ffcd85}.danger{color:#ff9198}@media(max-width:600px){img{float:none;width:100%}h1{margin:0}nav button{min-width:42%}}@media print{form,header,img,h1,button{display:none}}</style>
+<header><b>Mirsad 2.0</b><a href="./">العربية</a></header><img src="./shield.svg" alt=""><h1>Check before<br>you <em>open.</em></h1><p>Review suspicious links, files and messages in your browser.</p>
+<form autocomplete="off"><nav></nav><textarea id="v" spellcheck="false" dir="auto" maxlength="10000" aria-label="Item to inspect"></textarea><input type="file" hidden id="f"><button disabled id="run">Loading Python…</button><p id="msg" role="status"></p><small>No file uploads. Threat lists are downloaded for local matching. Additional tools are in the Arabic version. Scans clear after 10 minutes of inactivity.</small><p><label><input type="checkbox" id="privateOnly" autocomplete="off"> Use bundled lists only. Coverage will be limited.</label></p></form><button type="button" id="eraseNow">Clear session</button>
+<section id="result" hidden aria-live="polite"></section>
+<script>
+// Never embed the scanner or leave completed scans on an unattended display.
+if(self!==top){document.documentElement.replaceChildren();throw Error("Standalone page required")}
+document.documentElement.removeAttribute('hidden');
+if(window.trustedTypes){
+ const permitted=new Set(['./engine.js?v=14','./intel.js?v=14','./sw.js','./qr.js','./ocr.js','./read.js'].map(s=>new URL(s,location.origin+'/').href))
+ trustedTypes.createPolicy('default',{createScriptURL(s){const u=new URL(s,location.href);if(!permitted.has(u.href))throw TypeError('Unexpected script URL');return u.href}})
+}
+let idleTimer,privateUntil=0;
+function clearDevice(){
+ for(const el of document.querySelectorAll('input,textarea'))if(el.type!=='checkbox')el.value='';
+ document.documentElement.hidden=true;
+ location.replace(location.pathname)
+}
+function activity(){
+ privateUntil=Date.now()+600000;clearTimeout(idleTimer);
+ idleTimer=setTimeout(()=>{if(document.querySelector('input:not([type=checkbox]),textarea')&&
+  (Array.from(document.querySelectorAll('textarea,input:not([type=checkbox])')).some(x=>x.value)||document.querySelector('#report:not([hidden]),#result:not([hidden]),#batchRows:not(:empty)')||document.body.dataset.scanned))clearDevice()},600000)
+}
+for(const evt of ['keydown','input','pointerdown','wheel'])document.addEventListener(evt,activity,{passive:true});
+window.addEventListener('pagehide',()=>{document.documentElement.hidden=true;for(const e of document.querySelectorAll('input:not([type=checkbox]),textarea'))e.value=''});
+window.addEventListener('pageshow',e=>{if(e.persisted)clearDevice()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&privateUntil&&Date.now()>privateUntil&&document.body.dataset.scanned)clearDevice()});
+function showName(n){return n.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu,'⟦!⟧')}
+
+
+
+const $=s=>document.getElementById(s),lists=[["recent", "Phishing Filter • 21–22 Dec 2026", "curbengh/phishing-filter/gh-pages/phishing-filter-domains.txt", "بلاغ سابق على المضيف • تنبيه تاريخي حتى لو حُذف من القائمة الحية", "d"],["cbhost", "Phishing Filter", "curbengh/phishing-filter/gh-pages/phishing-filter-domains.txt", "تنبيه عند تطابق اسم المضيف المنشور", "d"], ["cburl", "Phishing Filter", "curbengh/phishing-filter/gh-pages/phishing-filter-splunk.csv", "عنوان مطابق للمضيف والمسار المنشورين", "u"],["vo", "Volexity", "volexity/threat-intel/main/README.md", "مؤشرات ملفات من التقارير الأمنية • نسخة مضمّنة", "h"], ["hunt", "Phishunt", "0xDanielLopez/phishunt-feed/main/feed.txt", "نطاقات مُشتبه بها • إشارة تحذير", "d"], ["hz", "HaGeZi TIF", "hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt", "سمعة النطاقات • إشارة تحذير", "d"],["pa", "Phishing.Database", "Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE/phishing-domains-ACTIVE.manifest.txt", "النطاقات المبلّغ عنها • تحديث مباشر", "d"],["pt", "PhishTank", "Zaczero/pihole-phishtank/main/hosts.txt", "Zaczero • نطاقات التصيّد", "d"], ["uh", "URLhaus", "curbengh/urlhaus-filter/gh-pages/urlhaus-filter-hosts.txt", "curbengh • توزيع البرمجيات الضارة", "d"], ["sw", "ShadowWhisperer", "ShadowWhisperer/BlockLists/master/Lists/Malware", "نطاقات البرمجيات الضارة", "d"], ["sc", "ShadowWhisperer", "ShadowWhisperer/BlockLists/master/Lists/Scam", "نطاقات الاحتيال", "d"], ["mb", "MalwareBazaar", "romainmarcoux/malicious-hash/main/sources/bazaar.abuse.ch.sha256.txt", "Romain Marcoux • بصمات حديثة", "h"], ["up", "URLhaus", "romainmarcoux/malicious-hash/main/sources/urlhaus.abuse.ch.sha256.txt", "Romain Marcoux • بصمات الملفات", "h"], ["sb", "Signature Base", "Neo23x0/signature-base/master/iocs/hash-iocs.txt", "Florian Roth / Neo23x0 • مؤشرات الملفات", "h"], ["pd", "PhishDestroy", "phishdestroy/destroylist/main/rootlist/formats/primary_active/hosts.txt", "نطاقات التصيّد والاحتيال النشطة", "d"], ["pi", "Phishing.Database", "Phishing-Database/Phishing.Database/master/phishing-IPs-ACTIVE.txt", "عناوين IP مُبلّغ عنها", "d"], ["tu", "TweetFeed", "0xDanielLopez/TweetFeed/master/blocklists/urls.txt", "مسارات روابط أبلغ عنها المجتمع", "u"], ["pu", "Phishing.Database", "Phishing-Database/Phishing.Database/master/phishing-links-ACTIVE.txt", "عناوين تصيّد بمساراتها • نسخة محلية", "u"], ["tf", "TweetFeed", "0xDanielLopez/TweetFeed/master/blocklists/sha256.txt", "بصمات أبلغ عنها المجتمع", "h"], ["tm", "Tueri", "MicroHealthLLC/threat-signatures/main/dist/product/sha256.txt", "مؤشرات منشورة من Cisco Talos وESET عبر MicroHealth", "h"]],engine=new Worker('./engine.js?v=14'),intel=new Worker('./intel.js?v=14');
+let kind,seq=0,active,timer,limit; $('eraseNow').onclick=clearDevice;
+const modes={url:'Enter a URL, domain or IP address',file:'Choose a file',message:'Paste an email or message without private information',hash:'Enter a SHA-256 hash'};
+for(const [k,label] of Object.entries({url:'Link',file:'File',message:'Message',hash:'Hash'})){
+const btn=document.createElement('button');btn.textContent=label;btn.type='button';document.querySelector('nav').append(btn);
+btn.onclick=()=>{if(document.querySelector('form').inert)return;active=null;clearTimeout(timer);kind=k;$('result').hidden=true;$('msg').textContent=$('v').value=$('f').value='';$('v').placeholder=modes[k];$('v').hidden=k==='file';$('f').hidden=k!=='file';document.querySelectorAll('nav button').forEach(x=>x.setAttribute('aria-pressed',x===btn))}}
+document.querySelector('nav button').click();
+const form=document.querySelector('form');
+function ready(t=''){$('msg').textContent=t;form.inert=false;$('run').disabled=false;$('run').textContent='Scan'}
+form.oninput=()=>{$('result').hidden=true};
+form.onsubmit=e=>{e.preventDefault();const body=kind==='file'?$('f').files[0]:$('v').value.trim();if(!body)return ready(modes[kind]);document.body.dataset.scanned='1';activity();limit=setTimeout(()=>{engine.terminate();ready('Scan timed out. Reload before retrying.');$('run').disabled=true},kind==='file'?Math.min(600000,90000+body.size/5000):35000);$('result').hidden=true;form.inert=true;$('msg').textContent='Checking locally…';engine.postMessage({kind,body})};
+engine.onerror=()=>{clearTimeout(limit);ready('Python could not load. Refresh to retry.');$('run').disabled=true};
+engine.onmessage=({data:r})=>{
+ if(!('progress' in r)&&!r.ready)clearTimeout(limit);if(r.ready)return ready();if(r.failed||r.error)return ready('Check your input or reload if Python could not start.');
+ if('progress'in r){$('msg').textContent=r.progress+'%';return}
+ const groups={d:r.hosts||[],h:r.digest?[r.digest,...(r.members||[])]:[],u:r.paths||[]};
+ const ids=lists.filter(x=>groups[x[4]].length&&(x[0]!=='recent'||Date.now()<=Date.parse('2026-12-21T00:19:57Z')+30*86400000)&&(x[0]!=='pi'||groups.d.some(d=>/^[0-9.]+$/.test(d)))).map(x=>x[0]);
+ r.kind=kind;active={r,ids,rows:{},token:++seq};intel.postMessage({bundled:$('privateOnly').checked,ids,groups,parents:r.parents||[],token:seq});timer=setTimeout(()=>{for(const id of ids)active.rows[id]??={mode:'error'};render()},45000);render()};
+intel.onmessage=({data})=>{if(data.token===active?.token&&!active.rows[data.id]){active.rows[data.id]=data;render()}};
+function render(){
+ const {r,ids,rows}=active,all=Object.values(rows),out=$('result'),partial=all.some(x=>['snapshot','error'].includes(x.mode)),pending=all.length!==ids.length;
+ out.replaceChildren();out.hidden=false;
+ function add(tag,text,cls=''){const e=document.createElement(tag);e.className=cls;e.textContent=text;out.append(e);return e}
+ const danger=all.some(x=>x.hits&&!['hz','hunt','cbhost','recent'].includes(x.id))||r.level==='danger',warn=r.level==='warn'||all.some(x=>x.similar||x.parent||x.hits&&['hz','hunt','cbhost','recent'].includes(x.id));
+ add('h2',danger?'High risk':warn?'Caution advised':pending?'Matching…':partial?'Limited coverage':r.digest?'No matching hash. Safety unknown.':r.kind==='url'?'No matching report. Page not visited.':'No local indicator detected.',danger?'danger':warn?'warn':'');
+ add('p',danger?'Do not open or share credentials. Verify the sender independently.':warn?'Check the source before proceeding.':'Absence of a match does not establish safety. No pages were visited or files executed.');
+ if(r.facts?.some(t=>t.startsWith('اتصال HTTP')))add('p','Unencrypted HTTP. Do not send sensitive information. This alone does not establish phishing.');
+ if(r.digest)add('p','SHA-256 '+r.digest);
+ add('b',r.signs.length+' local indicators · '+all.filter(x=>x.count).length+' / '+ids.length+' lists checked');
+ if(r.signs.length){add('small',' • Original findings in Arabic');for(const x of r.signs)add('p',x).dir='rtl'}
+ for(const id of ids){const x=rows[id];add('div',lists.find(l=>l[0]===id)[1]+' ('+id+') — '+(!x?'Pending':x.mode==='error'?'Unavailable':(x.hits?'Match':x.similar?'Similar name on the same hosting platform (not an exact match)':x.parent?'Parent domain match':'No match')+' / '+x.mode),'line')}
+ if(!pending){clearTimeout(timer);ready();add('button','Print or save PDF').onclick=()=>window.print();out.scrollIntoView({block:'nearest'})}
+}
+</script></html>

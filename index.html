@@ -1,0 +1,1082 @@
+<!doctype html>
+<html hidden lang="ar" dir="rtl">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="./shield.svg"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha384-Wo0uvsSs/cHLfmFG7dOhcMWvwBIWRQGSrT32JOtuDVDJ0X/65tWuUyiZUPUGdMe8' 'sha384-1xtu09nyI8/FKt4cMKc2pb/D3LSqTMnnEJqm+EwosfRrwfFF0t0///7WolEvlefQ' 'sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx' 'sha384-r1ru3tcf6FhnCFR4B7pIFG+BhFF9LlFtz/P1y4pblWn3AGs9y3lBx5SKLNf4+rED'; style-src 'sha384-9LYzon/Ove15tShSeiJWJuWYXe1e2LfaJEW/ovBRsOYJTEnadpw2YAZNtC8JwidP'; worker-src 'self'; connect-src 'self' http://127.0.0.1:18877; img-src 'self'; font-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; script-src-attr 'none'; style-src-attr 'none'; require-trusted-types-for 'script'; trusted-types default"><link rel="manifest" href="./manifest.json"><title>مِرصاد | فحص الروابط والملفات</title>
+<meta name="theme-color" content="#08141f">
+<script>
+// Never embed the scanner or leave completed scans on an unattended display.
+if(self!==top){document.documentElement.replaceChildren();throw Error("Standalone page required")}
+document.documentElement.removeAttribute('hidden');
+if(window.trustedTypes){
+ const permitted=new Set(['./engine.js?v=14','./intel.js?v=14','./sw.js','./qr.js','./ocr.js','./read.js'].map(s=>new URL(s,location.origin+'/').href))
+ trustedTypes.createPolicy('default',{createScriptURL(s){const u=new URL(s,location.href);if(!permitted.has(u.href))throw TypeError('Unexpected script URL');return u.href}})
+}
+let idleTimer,privateUntil=0;
+function clearDevice(){vtPin='';
+ for(const el of document.querySelectorAll('input,textarea'))if(el.type!=='checkbox')el.value='';
+ document.documentElement.hidden=true;
+ location.replace(location.pathname)
+}
+function activity(){
+ privateUntil=Date.now()+600000;clearTimeout(idleTimer);
+ idleTimer=setTimeout(()=>{if(document.querySelector('input:not([type=checkbox]),textarea')&&
+  (Array.from(document.querySelectorAll('textarea,input:not([type=checkbox])')).some(x=>x.value)||document.querySelector('#report:not([hidden]),#result:not([hidden]),#batchRows:not(:empty)')||document.body.dataset.scanned))clearDevice()},600000)
+}
+for(const evt of ['keydown','input','pointerdown','wheel'])document.addEventListener(evt,activity,{passive:true});
+window.addEventListener('pagehide',()=>{document.documentElement.hidden=true;for(const e of document.querySelectorAll('input:not([type=checkbox]),textarea'))e.value=''});
+window.addEventListener('pageshow',e=>{if(e.persisted)clearDevice()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&privateUntil&&Date.now()>privateUntil&&document.body.dataset.scanned)clearDevice()});
+function showName(n){return n.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu,'⟦!⟧')}
+
+
+try{if(localStorage.getItem('mirsad-mode')==='light')document.documentElement.dataset.mode='light'}catch{}</script>
+<style>
+/* Hallmark | App screen, RTL | Frosted teal shield, single scan form */
+/* The scan stays above the fold. No green verdict for unverified items. */
+@font-face{font-family:Plex;src:url(./assets/400.woff2)}@font-face{font-family:Plex;src:url(./assets/700.woff2);font-weight:bold}
+:root{--text:#102f43;--sub:#486375;--line:#d8e6eb;--paper:#fff;--pale:#eff8fa;--mint:#e3f8f5;--accent:#007870;--hover:#005e5b;--ring:#0287a0;--red:#ac2239;--amber:#975005;--cream:#fff4de;--pink:#fff1f2;--shadow:0 20px 60px -18px #295e762e,0 3px 10px #295e7608;--font:Plex,Tahoma,sans-serif;--wash:radial-gradient(ellipse at 50% 18%,#ccf6ef99,transparent 52%),linear-gradient(115deg,#f1f8fc,#f8fbfe 56%,#eff9fa);--dots:radial-gradient(#79b6b966 .85px, transparent 1px);--dim:#102f4366}
+*{box-sizing:border-box}
+html,body{margin:0;overflow-x:clip}
+body{background:var(--wash);min-height:100vh;color:var(--text);font:16px/1.65 var(--font);display:flex;flex-direction:column}
+button,input,textarea{font:inherit;color:inherit}button{border:0;background:none;cursor:pointer;min-height:44px;display:inline-flex;gap:9px;align-items:center;justify-content:center;font-weight:bold;transition:background .15s,color .15s,transform .15s;border-radius:12px;padding:8px 15px}
+button:hover{color:var(--accent);background:var(--mint)}button:active{transform:scale(.98)}
+button:disabled{opacity:.62;cursor:wait}a{color:var(--accent)}:focus-visible{outline:3px solid var(--ring);outline-offset:3px}
+svg{width:21px;height:21px;flex-shrink:0;vertical-align:middle}
+[hidden]{display:none!important}
+header{background:var(--paper);border-bottom:1px solid var(--line)}
+.bar,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;width:min(1130px,92%);margin:auto}
+.bar{min-height:84px}.logo{display:flex;align-items:center;gap:10px;font-size:29px;font-weight:bold}.logo svg{width:40px;height:44px}
+nav{display:flex;gap:20px;color:var(--sub)}nav button{border-radius:0;padding:12px 7px;position:relative}nav button[aria-current]{color:var(--accent)}
+nav button[aria-current]:after{content:'';position:absolute;bottom:0;height:3px;inset-inline:8px;background:var(--accent);border-radius:5px}
+.outline{border:1px solid var(--line);background:var(--paper);color:var(--text)}
+main{width:min(810px,92%);margin:0 auto 45px;flex:1;position:relative}
+.hero{overflow:clip;text-align:center;padding:clamp(16px,4vh,45px) 0 29px;position:relative}
+.hero:before{content:"";position:absolute;inset:0 -25%;z-index:-1;background:var(--dots);background-size:17px 17px;mask-image:radial-gradient(ellipse,black,transparent 72%)}
+.hero img{width:min(100%,clamp(385px,53vh,550px));display:block;margin:auto}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(34px,5vw,50px);line-height:1.45;overflow-wrap:break-word}h1 span{color:var(--accent)}
+.hero p{font-size:18px;color:var(--sub);margin-top:5px}
+.sheet,dialog{background:var(--paper);border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow);padding:25px 30px}
+.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;background:var(--pale);padding:5px;border-radius:16px;margin-bottom:23px}
+.tabs button{color:var(--sub);font-size:17px;min-height:49px;padding:5px}
+.tabs button[aria-pressed=true]{background:var(--paper);color:var(--accent);box-shadow:0 1px 6px var(--line)}
+.row{display:flex;gap:12px;align-items:stretch}
+.field,.drop{flex:1;display:flex;align-items:center;gap:12px;border:1.5px solid var(--line);border-radius:13px;min-width:0;padding:12px 17px;min-height:59px;color:var(--sub);background:var(--paper)}
+.field:focus-within,.drop.over{border-color:var(--accent);box-shadow:0 0 0 3px var(--mint)}
+.field input:placeholder-shown,textarea:placeholder-shown{direction:rtl}.field input,textarea{background:none;border:0;outline:none;min-width:0;width:100%;color:var(--text);text-align:start}
+input::placeholder,textarea::placeholder{color:var(--sub);opacity:.9}
+textarea{resize:vertical;min-height:93px}
+.drop{justify-content:center;border:2px dashed var(--line);overflow-wrap:anywhere;color:var(--accent);min-height:96px}
+.primary{color:var(--paper);background:var(--accent);padding:10px 27px;font-size:17px}
+.primary:hover{background:var(--hover);color:var(--paper)}
+.meta,.privacy,.spread{display:flex;align-items:center;gap:8px}
+.meta,.spread{justify-content:space-between}.meta{margin-top:16px;color:var(--sub);font-size:14px;flex-wrap:wrap}
+.meta label{display:inline-flex;align-items:center;gap:7px;cursor:pointer;min-height:38px}
+input[type=checkbox]{margin:0;width:18px;height:18px;accent-color:var(--accent)}
+.sample{padding:4px 8px;min-height:38px;color:var(--accent);font-size:15px}
+.privacy{margin:20px 0;justify-content:center;color:var(--sub);font-size:15px}.privacy svg,.meta svg,footer svg{width:17px;height:17px}
+#error{color:var(--red);margin-top:12px}#explain{font-size:14px;color:var(--sub)}
+footer{padding:19px 0;color:var(--sub);border-top:1px solid var(--line);font-size:14px}
+footer span{display:flex;gap:6px;align-items:center}
+dialog{width:min(540px,94%);color:var(--text);max-height:88dvh}
+dialog::backdrop{background:var(--dim);backdrop-filter:blur(5px)}
+dialog p,dialog h3,dialog .field,dialog .primary{margin-top:14px}
+dialog p,.note,.facts{color:var(--sub)}
+.close{width:44px;font-size:25px;background:var(--pale)}
+.hero[hidden]+form{margin-top:25px}.result{margin-top:12px}.result h2{font-size:25px}
+.summary{display:flex;gap:16px;align-items:center;padding:18px;background:var(--pale);border-radius:14px;margin:18px 0}
+#mark svg{width:38px;height:38px}
+.warn{color:var(--amber);background:var(--cream)}.danger{color:var(--red);background:var(--pink)}
+.result li{margin:5px 0}.facts{padding:0;list-style:none;overflow-wrap:anywhere}
+.result h3{font-size:17px;margin-top:15px}
+code{display:block;direction:ltr;word-break:break-all;background:var(--pale);padding:10px;border-radius:8px}
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px;justify-content:space-between}
+#list button{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);width:100%;text-align:start;border-radius:0;padding:14px 0}
+@media(max-width:720px){.bar{flex-wrap:wrap;padding:10px 0 0;gap:0}.logo{font-size:24px}.logo svg{width:32px}nav{order:3;justify-content:space-evenly;width:100%;gap:6px}nav button{font-size:14px;padding:8px 4px;gap:6px}.hero{padding:14px 0 20px}.hero p{font-size:16px}.sheet,dialog{padding:16px;border-radius:19px}.tabs{gap:2px;margin-bottom:16px}.tabs button{flex-direction:column;gap:3px;font-size:14px}.row{flex-direction:column}.primary{min-height:52px}.privacy,footer{font-size:13px}.meta{gap:0}.meta label,.sample{font-size:13px}footer{flex-direction:column;gap:4px}.result h2{font-size:21px}.summary{padding:13px;gap:10px}#mark svg{width:27px}.result .controls button{flex:1;font-size:15px;padding:8px}.field{padding:11px}.hero img{max-width:340px}}
+@media(max-width:390px){nav button svg{display:none}.hero p{font-size:14px}.meta{flex-direction:column;align-items:stretch}.meta label{justify-content:center}.privacy{align-items:start}.sample{min-height:44px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{header,footer,#form,.hero,.privacy,.controls,.close,dialog{display:none!important}.sheet{box-shadow:none;border:none}body{background:var(--paper)}main{width:100%}}
+#fileProgress{margin-top:10px;display:flex;align-items:center;gap:14px;color:var(--accent)}progress{flex:1;min-width:0;accent-color:var(--accent)}#filename{min-width:0;overflow-wrap:anywhere;unicode-bidi:plaintext}#percent{min-width:42px}
+
+.actions{display:flex;align-items:center;gap:9px}
+#mode{padding:0;min-width:46px;min-height:46px}
+@media screen{
+ :root:not([data-mode=light]){
+  color-scheme:dark;
+  --text:#eef8ff;--sub:#afc5d4;--line:#2a4456;--paper:#102332;--pale:#091925;
+  --mint:#173e43;--accent:#45e4c6;--hover:#77f6d9;--ring:#70e2ff;
+  --red:#ff98a1;--amber:#ffce81;--cream:#382b1d;--pink:#401f2b;
+  --wash:radial-gradient(ellipse 56% 57% at 50% 21%,#0b3a428c,transparent 84%),linear-gradient(140deg,#07131e,#091824 56%,#06111c);
+  --dots:radial-gradient(#6abcc652 .85px,transparent 1px);
+  --dim:#020a13c7;--shadow:0 25px 64px -20px #010811a6, inset 0 1px #b5ebff08;
+  --edge:#44657a;--active:#123b40;--active-border:#29746e;--glow:#11c3b330
+ }
+ html:not([data-mode=light]) header{background:var(--pale)}
+ html:not([data-mode=light]) .logo svg path+path{stroke:var(--pale)}
+ html:not([data-mode=light]) .hero img{filter:drop-shadow(0 7px 22px var(--glow))}
+ html:not([data-mode=light]) .field,html:not([data-mode=light]) .drop{background:var(--pale);border-color:var(--edge)}
+ html:not([data-mode=light]) .field:focus-within,html:not([data-mode=light]) .drop:is(:hover,.over){border-color:var(--accent)}
+ html:not([data-mode=light]) .tabs button[aria-pressed=true]{background:var(--active);box-shadow:inset 0 0 0 1px var(--active-border)}
+ html:not([data-mode=light]) .primary{color:var(--pale)}
+ html:not([data-mode=light]) .outline:hover{background:var(--mint);border-color:var(--active-border)}
+ html:not([data-mode=light]) .hero[hidden]+form{margin-top:24px}
+}
+@media(max-width:410px){.actions{gap:6px}.actions button{font-size:14px;padding:7px 10px}#mode{min-width:44px;min-height:44px}.logo{gap:6px}}
+
+#report{scroll-margin:20px;outline:none}
+#report .summary{align-items:flex-start;border-inline-start:4px solid currentColor}
+#report .summary.danger{background:var(--pink);color:var(--red)}
+#report .summary p{color:var(--text);margin-top:6px;line-height:1.8}
+#report .summary h2{line-height:1.5}
+#report h3{font-size:19px}
+#mark{display:flex;align-items:center;padding-top:2px}
+#signs{padding-right:23px}#signs li::marker{color:var(--accent)}
+#coverage{direction:ltr;font-size:14px;font-weight:bold;background:var(--mint);color:var(--accent);padding:4px 13px;border-radius:10px}
+#coverageInfo,.detail,#status,#vtMessage{font-size:14px;line-height:1.7}
+#coverageInfo{color:var(--sub);margin:4px 0 12px}
+#providerRows,.providerGroup{border-block-start:1px solid var(--line)}
+.provider{padding:15px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 14px;border-bottom:1px solid var(--line)}
+.providerName{display:flex;gap:0 12px;align-items:baseline;flex-wrap:wrap;overflow-wrap:anywhere}
+.providerName bdi{font-size:16px;font-weight:700}
+.provider small,.disclaimer{font-size:14px;color:var(--sub);overflow-wrap:anywhere}
+.detail{grid-column:1/-1}
+.pill{font-size:14px;line-height:1.6;font-weight:700;border-radius:9px;padding:4px 11px;color:var(--sub);background:var(--pale)}
+.hit{color:var(--red);background:var(--pink)}.stale{color:var(--amber);background:var(--cream)}
+#vtArea{margin:18px 0}#vtArea summary{cursor:pointer;font-weight:bold;padding:10px 0}#vtImport{margin-left:12px;font-size:14px}
+#vtArea a,.srcLink{font-size:14px;display:inline-block;padding:12px 0}#vtEngines summary{color:var(--accent)}
+#vtMessage{color:var(--sub)}#retry{margin-top:8px}#coverageHeading{margin-top:20px}#coverageHeading h3{margin:0}
+#facts{margin-bottom:16px}#report code{font-size:14px}
+@media(max-width:540px){#report .summary{gap:9px;padding:14px 10px}#report .summary h2{font-size:19px}#report .summary p{font-size:15px}#mark svg{width:22px;height:22px}.providerName small{width:100%}.provider{gap:5px}.pill{font-size:13px;padding:4px 8px}.provider small{font-size:13px}.privacy{text-align:center}}
+@media print{.actions,#vtImport,#retry,.srcLink,#external,.privacy{display:none!important}#report{margin-top:0}#report .summary,.provider{break-inside:avoid}}
+#toolbox{width:min(700px,95%)}
+#directories{display:grid;grid-template-columns:1fr 1fr;gap:0 25px}
+#directories h3{margin-top:22px;font-size:18px}
+#directories a{display:block;color:var(--text);padding:11px 0;border-bottom:1px solid var(--line);text-decoration:none}
+#directories a bdi{color:var(--accent);font-weight:bold}#directories a:hover bdi{text-decoration:underline}
+#directories small,.toolnote{font-size:14px;line-height:1.7;color:var(--sub);display:block}
+.guard{font-size:15px;color:var(--amber);background:var(--cream);padding:12px 15px;border-radius:12px;line-height:1.8}
+#summary.unknown{background:var(--cream);color:var(--amber)}
+.toolLink,#copyhash{font-size:14px;color:var(--accent);padding:4px 0;text-decoration:underline;text-underline-offset:4px}
+#providerRows{margin-bottom:12px}
+#vtArea{border:1px solid var(--line);border-radius:14px;padding:4px 17px;margin:15px 0}
+#vtArea>summary{color:var(--accent)}#vtArea>p{margin:6px 0 12px}
+#vtArea .outline{margin:4px 0 4px 10px}
+#vtArea .detail{font-weight:400;color:var(--sub)}
+#vtMessage{color:var(--accent)}
+#directories section{min-width:0}
+#reach{padding:0;margin:4px 0 10px;color:var(--sub);font-size:15px;line-height:1.75}
+#report .summary{margin-bottom:10px}.provider small.detail{grid-column:1/-1}
+#providerRows .providerName bdi{overflow-wrap:anywhere}
+@media(max-width:650px){#directories{grid-template-columns:1fr}.privacy{flex-wrap:wrap;gap:5px}#vtArea .outline{display:flex;width:100%}}
+@media print{.toolLink,#copyhash,#vtMessage{display:none}}
+#report.sheet{padding:0;background:none;border:0;box-shadow:none;display:grid;gap:18px;align-items:start}
+.panel{background:var(--paper);border:1px solid var(--line);padding:clamp(16px,2vw,28px);border-radius:22px;min-width:0;box-shadow:var(--shadow)}
+#hostLine{display:flex;gap:12px;align-items:center;margin:12px 0;flex-wrap:wrap}
+#hostName{font-weight:700;overflow-wrap:anywhere;font-size:clamp(19px,1.8vw,26px)}
+#transport{font-size:12px;letter-spacing:1px;border:1px solid var(--line);border-radius:6px;padding:1px 8px;color:var(--sub)}
+#summary.clear,#summary.pending{background:var(--mint);color:var(--accent)}#summary.neutral{background:var(--bg);color:inherit}
+#summary.neutral,#summary.pending{background:var(--pale);color:var(--sub)}
+#stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:18px 0;padding:12px 0;border-block:1px solid var(--line);text-align:center}
+#stats div{color:var(--sub);font-size:clamp(12px,1vw,15px)}
+#stats div+div{border-inline-start:1px solid var(--line)}
+#stats b{display:block;color:var(--text);font-size:21px;font-variant-numeric:tabular-nums}
+.sources #coverageHeading h3{margin:0}
+#coverageInfo{margin:8px 0 14px;color:var(--sub)}
+#report .provider{padding:11px 0;gap:2px 8px}
+#report .providerName{line-height:1.45}
+#report .provider small.detail{font-size:13px;opacity:.91}
+#report #providerRows{margin-bottom:0}
+#report .provider:last-child{border-bottom:none}
+#report #facts{margin:7px 0}
+#report #reach{font-size:15px}
+#report .decision{overflow-wrap:anywhere}
+#report #signs,#report #matchEvidence{padding-inline-start:20px}
+#report .summary{margin:14px 0}
+#report .controls{justify-content:start}
+#report .disclaimer{font-size:13px}
+#report .summary h2{font-size:clamp(19px,1.75vw,26px)}
+#report .toolLink{line-height:1.5}
+@media screen and (min-width:960px){
+ .bar,main,footer{width:min(90%,1360px)}
+ .hero{display:grid;grid-template-columns:1.05fr 1fr;align-items:center;text-align:start;padding:clamp(35px,7vh,95px) 1% clamp(30px,6vh,85px)}
+ .hero .intro{grid-row:1;grid-column:1}
+ .hero img{width:100%;grid-column:2;grid-row:1}
+ .hero h1{font-size:clamp(44px,4.5vw,69px)}
+ .hero p{font-size:clamp(17px,1.5vw,22px);max-width:510px}
+ .hero:before{inset:0 40% 0 0}
+ #form{padding:28px 34px 20px}
+ #form .field{font-size:18px}
+ #go{min-width:190px}
+ #report.sheet{grid-template-columns:minmax(0,1.14fr) minmax(0,1fr);gap:22px;margin-top:0}
+ main:has(#report:not([hidden])) #form{margin-top:20px;padding:16px 22px 10px}
+ main:has(#report:not([hidden])) .privacy{display:none}
+ main:has(#report:not([hidden])) #form{margin-bottom:20px}
+ main:has(#report:not([hidden])) .tabs{margin-bottom:12px}
+ main:has(#report:not([hidden])) .tabs button{min-height:40px}
+ main:has(#report:not([hidden])) .meta{margin-top:5px}
+ #report .decision{position:sticky;top:15px}
+}
+@media screen and (min-width:1190px){
+ main:has(#report:not([hidden])) #form{display:grid;grid-template-columns: minmax(390px, .85fr) minmax(0,1.6fr);gap:0 20px;align-items:center}
+ main:has(#report:not([hidden])) .tabs{margin:0}
+ main:has(#report:not([hidden])) #form .tabs button{font-size:16px}
+ main:has(#report:not([hidden])) #go{min-width:142px;padding-inline:14px}
+ main:has(#report:not([hidden])) #form>:nth-child(n+3){grid-column:1/-1}
+}
+@media(max-width:959px){#report.sheet{scroll-margin:10px}.panel{border-radius:18px}}
+@media(max-width:540px){#report .providerName small{font-size:13px}#report .summary{padding:14px}#report .summary p{font-size:15px}#coverageHeading h3{font-size:17px}#stats div{font-size:12px}#report #coverage{padding:4px 9px}}
+@media print{#report.sheet{display:block}.panel{box-shadow:none;border:none;padding:0}.sources{margin-top:12px}#report .provider{break-inside:avoid}}
+@media(min-width:960px){#jumpLists{display:none}}#listDetails{scroll-margin:12px}#jumpLists{min-height:36px;padding:0}#dock{display:flex;gap:4px;align-items:center;justify-content:center;flex-wrap:wrap;padding:12px 0;color:var(--sub);font-size:14px}
+#dock b{display:none}#dock button{font-weight:400;padding:7px 11px}
+#dock a{padding:9px 14px;color:var(--accent);text-decoration:none;font-weight:bold}
+#dock svg,.shortcuts svg{width:18px;height:18px}
+#dock button:hover,.shortcuts button:hover{color:var(--accent);background:var(--mint)}
+#dock button.on{color:var(--accent)}
+nav [data-open=history]{display:none}
+#board,#batch8{width:min(95%,640px)}
+dialog select,.entry8,dialog input[type=file]{width:100%;border:1px solid var(--line);border-radius:12px;color:var(--text);background:var(--pale);padding:12px;font:inherit;margin:8px 0}
+#bars8{margin-block:18px}#bars8 progress,#batchMeter{width:100%;display:block;margin:5px 0 14px}
+#batchRows button{display:flex;justify-content:space-between;width:100%;text-align:start;overflow-wrap:anywhere;font-size:15px;gap:10px;border-bottom:1px solid var(--line)}
+#batchRows button bdi{width:40%}
+#board .spread{margin:10px 0}
+#compared .spread{border-bottom:1px solid var(--line)}
+#readState{color:var(--accent)}#media8 .entry8{min-height:130px}
+.shortcuts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.shortcuts button{font-size:14px;color:var(--sub);padding:6px 14px;border:1px solid var(--line);min-height:41px}
+#form .meta{margin-top:9px}
+#semantic{margin-block:14px;padding:12px 15px;background:var(--pale);color:var(--text);border-radius:12px}
+#semantic strong{color:var(--accent)}
+#statProgress{display:block;height:6px;width:100%;margin-bottom:10px}
+#sourceStatus{border-top:1px solid var(--line);margin:15px 0}
+#sourceStatus p{font-size:14px}
+#mode.on{outline:1px solid var(--accent)}
+#menu8{display:none}
+#report .controls button{font-size:15px;padding-inline:14px}
+.logo small{font-size:12px;color:var(--accent);border:1px solid var(--line);padding:1px 6px;border-radius:6px}
+@media(min-width:1190px){
+body{display:grid;grid-template-columns:205px minmax(0,1fr);grid-template-rows:auto 1fr auto;align-content:start}
+header{grid-column:1/-1}header .bar{width:94%;max-width:1660px;min-height:75px}
+#dock{grid-row:2/4;grid-column:1;flex-direction:column;align-items:stretch;justify-content:flex-start;border-left:1px solid var(--line);padding:34px 13px;background:var(--paper)}
+#dock b{display:block;padding:0 12px 15px;color:var(--text)}
+#dock button{justify-content:start;min-height:49px;font-size:15px}
+#dock a{margin-top:15px;border-top:1px solid var(--line)}
+main,footer{width:min(94%,1440px);grid-column:2}main{margin-bottom:15px}footer{grid-row:3}
+.hero{padding-block:clamp(32px,6vh,74px)}.hero h1{font-size:clamp(42px,4.1vw,70px)}
+#form{padding:22px 26px 13px}
+main:has(#report:not([hidden])) #form{grid-template-columns:minmax(360px,0.8fr) minmax(0,1.5fr)}
+main:has(#report:not([hidden])) .shortcuts{display:none}
+main:has(#report:not([hidden])) #form .meta{margin-top:0}
+}
+@media(max-width:1189px){#dock{padding:6px 0;border-bottom:1px solid var(--line)}#dock button{font-size:14px;gap:5px}}
+@media(max-width:959px){
+#menu8{display:flex}#dock:not(.open){display:none}#dock.open{display:grid;grid-template-columns:1fr 1fr;background:var(--paper)}
+#dock button{justify-content:start;padding-inline:18px}#dock a{direction:ltr;text-align:center}
+.bar{flex-wrap:wrap}.shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.shortcuts button{padding:7px;min-width:0;gap:5px}
+}
+@media(max-width:450px){.logo small{display:none}.shortcuts button{font-size:13px}.actions{gap:5px}.bar{width:95%}.actions button{padding:7px;font-size:14px}nav button{font-size:13px}#dock button{font-size:13px}.tabs{margin-bottom:10px}#form{padding:13px}.hero img{width:260px}.privacy{margin-top:10px}.hero{padding-bottom:13px}#report .controls button{font-size:14px;min-width:42%}}
+@media print{body{display:block}#dock,#shareBtn,#recheck,#statProgress,dialog{display:none!important}#report:before{content:'مِرصاد    /    تقرير فحص أولي    •    mirsad.deed.page';color:#006e65;font-size:18pt;font-weight:bold}}
+@media(prefers-reduced-motion:no-preference){.pending #mark{animation:wave 1.2s infinite alternate}@keyframes wave{to{opacity:.35;transform:scale(.9)}}}
+.hero img{height:auto}#filename{unicode-bidi:isolate;overflow-wrap:anywhere}html[hidden]{display:none!important}</style>
+<header><div class="bar">
+<div class="logo"><svg viewBox="0 0 40 44" aria-hidden="true"><path d="M20 1L38 8V19Q38 34 20 43Q2 34 2 19V8Z" fill="var(--accent)"/><path d="M11 21L17 27L29 14" stroke="white" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>مِرصاد<small>2.0</small></div>
+<nav aria-label="القائمة"><button id="home" aria-current="page" data-i="scan">الفحص</button><button data-open="history" data-i="clock">سجل الجلسة</button><button data-open="about" data-i="info">عن مِرصاد</button></nav>
+<div class="actions"><button id="menu8" aria-label="مساحة العمل" aria-expanded="false" aria-controls="dock" data-i="bars"></button><button type="button" class="outline" id="mode" aria-label="الوضع الفاتح"></button><button class="outline" data-open="settings" data-i="lock">الخصوصية</button></div></div></header><aside id="dock" aria-label="مساحة العمل">
+<b>مساحة العمل</b>
+<button data-open="board" data-i="bars">لوحة الفحص</button>
+<button data-open="history" data-i="clock">سجل الجلسة</button>
+<button data-open="toolbox" data-i="globe">حالة المصادر</button>
+<button data-open="help8" data-i="info">دليل الحماية</button>
+<button id="addApp" data-i="upload">تثبيت التطبيق</button>
+<button id="autoTheme" data-i="sun">مظهر الجهاز</button>
+<a href="./en.html" lang="en">English ↗</a>
+</aside>
+<dialog id="board"><div class="spread"><h2>لوحة الفحص</h2><button class="close" aria-label="إغلاق">×</button></div>
+<p class="note">السجل اختياري. عند تفعيله تُحفظ آخر ١٠ نتائج في التبويب حتى إعادة التحميل أو مرور ١٠ دقائق دون نشاط.</p><div id="bars8"></div>
+<label><input type="checkbox" id="remember8" autocomplete="off"> احتفظ بالتقارير في ذاكرة هذا التبويب</label>
+<div id="compare8"><h3>قارن تقريرين</h3><select id="left8" aria-label="الفحص الأول"></select><select id="right8" aria-label="الفحص الثاني"></select><div id="compared"></div></div>
+<button class="outline" id="save8">حفظ نسخة من الإحصاءات</button></dialog>
+<dialog id="media8"><div class="spread"><h2 id="mediaTitle">قراءة صورة</h2><button class="close" aria-label="إغلاق">×</button></div><p id="mediaNote"></p>
+<input id="image8" type="file" accept="image/png,image/jpeg,image/webp"><p id="readState" role="status"></p>
+<textarea dir="auto" id="extract8" spellcheck="false" autocomplete="off" class="entry8" maxlength="10000" aria-label="النص المستخرج" placeholder="راجع النص قبل الفحص"></textarea>
+<button class="primary" id="send8">فحص المحتوى</button></dialog>
+<dialog id="batch8"><div class="spread"><h2>فحص مجموعة ملفات</h2><button class="close" aria-label="إغلاق">×</button></div>
+<p>اختر حتى ١٠ ملفات. يفحصها مِرصاد بالتتابع دون رفعها. اختر اسم الملف لمراجعة تقريره.</p>
+<input type="file" multiple id="files8"><progress id="batchMeter" value="0" max="1"></progress><div id="batchRows" aria-live="polite"></div><button id="stop8" class="outline" hidden>أوقف بعد الملف الحالي</button></dialog>
+<dialog id="help8"><div class="spread"><h2>دليل الحماية</h2><button class="close" aria-label="إغلاق">×</button></div>
+<h3>وصلني طلب نفاذ</h3><p>ارفض الطلب إذا لم تبدأه بنفسك. افتح التطبيق الرسمي وتحقّق من اسم الجهة ورقم الطلب.</p>
+<h3>أرسلت رمزًا أو كلمة مرور</h3><p>افتح التطبيق الرسمي من جهاز موثوق. غيّر كلمة المرور وأنهِ الجلسات الأخرى وفعّل التحقق بخطوتين. إذا كانت العملية بنكية اتصل بالبنك فورًا من الرقم المطبوع على البطاقة.</p>
+<h3>استلمت رسالة احتيالية في السعودية</h3><p>لا ترد على المرسل. أعد توجيه الرسالة النصية المشبوهة إلى <bdi>330330</bdi>. <a href="https://my.gov.sa/ar/services/2858006" target="_blank" rel="noopener noreferrer">تفاصيل الخدمة</a></p>
+<h3>هل النطاق المعروف مضمون؟</h3><p>انتماء العنوان إلى نطاق معروف يوضح اسم الجهة فقط. لا يثبت سلامة المحتوى أو هوية المتحدث. يعرض مِرصاد تحذيرات التهديد حتى للنطاقات المعروفة.</p>
+<h3>اختصارات</h3><p>Alt + 1 إلى Alt + 4 لاختيار الفحص. الصق صورة باستخدام Ctrl + V لقراءة النص، أو افتح أداة QR أولًا. اضغط Esc لإغلاق نافذة.</p></dialog>
+<dialog id="share8"><div class="spread"><h2>ملخص بلا بيانات شخصية</h2><button class="close" aria-label="إغلاق">×</button></div>
+<p>يتضمّن نوع الفحص والتصنيف وعدد القوائم فقط. الملخص قابل للتعديل ولا يثبت أصالة التقرير.</p><textarea id="safeText" readonly class="entry8"></textarea>
+<button id="copy8" class="primary">نسخ الملخص</button><button id="link8" class="outline">نسخ رابط الملخص</button>
+<button id="wrong8" class="toolLink">تنزيل بلاغ نتيجة خاطئة للمراجعة</button>
+<p role="status" id="shareNotice"></p></dialog>
+<dialog id="notice8"><div class="spread"><h2>مِرصاد</h2><button class="close" aria-label="إغلاق">×</button></div><p id="noticeText"></p></dialog>
+
+<main>
+<section class="hero"><img src="./shield.svg" alt="" width="600"><div class="intro"><h1>افحص قبل أن <span>تفتح</span></h1>
+<p>تحقّق من الروابط والملفات والرسائل، واعرف ما يستدعي الحذر.</p></div></section>
+<form id="form" class="sheet" autocomplete="off">
+<div class="tabs" role="group" aria-label="نوع الفحص">
+<button type="button" data-kind="url" data-i="link" aria-pressed="true">رابط</button>
+<button type="button" data-kind="file" data-i="file" aria-pressed="false">ملف</button>
+<button type="button" data-kind="message" data-i="message" aria-pressed="false">رسالة</button>
+<button type="button" data-kind="hash" data-i="hash" aria-pressed="false">بصمة</button>
+</div>
+<div class="row">
+<div class="field" id="box"><span id="inputIcon" data-i="globe"></span>
+<input dir="auto" id="value" aria-label="الرابط" spellcheck="false" maxlength="2048" placeholder="ألصق الرابط هنا أو اكتب اسم الموقع">
+<textarea id="message" spellcheck="false" autocomplete="off" aria-label="نص الرسالة" hidden maxlength="10000" dir="auto" placeholder="ألصق نص الرسالة بعد حذف أي معلومات خاصة"></textarea></div>
+<button type="button" id="drop" class="drop" hidden data-i="upload"><span id="filename">اختر ملفًا أو اسحبه هنا • جميع الامتدادات</span></button>
+<input id="file" hidden type="file">
+<button class="primary" id="go" data-i="scan">افحص الآن</button>
+</div>
+<div class="shortcuts">
+<button type="button" id="readQR" data-i="qr">رمز QR</button>
+<button type="button" id="readText" data-i="scan">لقطة شاشة</button>
+<button type="button" id="mail8" data-i="mail">بريد إلكتروني</button>
+<button type="button" id="many8" data-i="file">عدة ملفات</button>
+<button type="button" id="ip8" data-i="globe">نطاق أو IP</button>
+</div><div class="meta">
+<span id="local" aria-live="polite">جارٍ تجهيز محرك بايثون…</span><button type="button" id="sample" class="sample" data-i="spark">جرّب مثالًا</button></div>
+<div id="fileProgress" hidden><progress id="meter" max="100" value="0" aria-label="تقدّم الفحص"></progress> <span id="percent" dir="ltr"></span></div><p id="error" role="alert" hidden></p>
+</form>
+<div class="privacy"><span data-i="lock"></span>يبقى الفحص داخل متصفحك.<button type="button" class="toolLink" data-open="toolbox">استعرض مصادر الفحص</button></div>
+<section hidden id="report" class="sheet result" tabindex="-1" aria-live="polite">
+<article class="panel decision"><div class="spread"><b id="rtype"></b><span class="note" id="when"></span></div>
+<div id="hostLine" hidden><bdi dir="ltr" id="hostName"></bdi><span id="transport"></span></div><div class="summary" id="summary"><span id="mark"></span><div><h2 id="title"></h2><p id="advice"></p></div></div>
+<progress id="statProgress" aria-label="تقدم فحص القوائم"></progress><div id="semantic" hidden></div><div id="stats"><div>قوائم مكتملة<b dir="ltr" id="statDone"></b></div><div>قوائم مطابقة<b id="statHits"></b></div><div>مؤشرات محلية<b id="statFlags"></b></div></div><button type="button" class="toolLink" id="jumpLists">عرض نتائج القوائم ↓</button><h3>تفاصيل الفحص</h3><ul id="signs"></ul><ul id="matchEvidence" hidden></ul><ul class="facts" id="facts"></ul>
+<div id="digest" hidden><div class="spread"><h3>بصمة SHA-256</h3><button id="copyhash">نسخ البصمة</button></div><code id="hex"></code></div>
+<p id="reach"></p><details id="vtArea"><summary>VirusTotal &nbsp; · &nbsp; تقارير خارجية</summary>
+<p class="toolnote" id="formats"></p><p class="note" id="status"></p><div id="vtEngines"></div>
+<input type="file" accept=".json,application/json" id="vtFile" hidden>
+<button class="outline" id="vtLive">جلب تقرير VirusTotal</button>
+<p class="detail">ميزة اختيارية تحتاج <a href="./Mirsad-VT.zip" download>موصّل بايثون المجاني</a> على جهازك ومفتاحك الشخصي. شغّل Start.cmd ثم أدخل رمز الاقتران عند الطلب. لا ترسل المفتاح إلى الموقع.</p>
+<button id="vtImport" class="outline">استيراد تقرير JSON</button>
+<a id="external" target="_blank" rel="noopener noreferrer nofollow" hidden></a>
+<p id="vtMessage" role="status"></p></details>
+<button class="toolLink" data-open="toolbox">دليل خدمات الفحص والتحليل الخارجي</button>
+<p id="disclaimer" class="disclaimer">الفحص أولي. تعتمد المطابقة على قوائم منشورة وليست فحصًا مباشرًا من كل محرك. قد تفوتها التهديدات الجديدة.</p>
+<div class="controls"><button class="primary" id="again" data-i="scan">فحص جديد</button><button class="outline" id="print" data-i="print">حفظ PDF</button><button id="shareBtn" class="outline">مشاركة وبلاغ</button><button id="recheck" class="outline">إعادة الفحص</button></div>
+</article><aside id="listDetails" class="panel sources" tabindex="-1"><div class="spread" id="coverageHeading"><h3>مطابقة قوائم التهديدات</h3><span id="coverage"></span></div>
+<p id="coverageInfo"></p><div id="providerRows"></div>
+<button id="retry" class="outline" hidden>إعادة التحقق من القوائم</button>
+</aside></section>
+</main>
+<footer><span>مِرصاد من فريق <bdi>The Black hole</bdi></span><span data-i="code">مِرصاد 2.0 · فحص محلي ببايثون</span></footer>
+<dialog id="toolbox" aria-labelledby="toolsHeading">
+<div class="spread"><h2 id="toolsHeading">مصادر الفحص وأدوات إضافية</h2><button class="close" aria-label="إغلاق">×</button></div>
+<p class="guard">هذه روابط خارجية. فتح الدليل لا يرسل عيّنتك لأي خدمة. بعض الخدمات تنشر الملف أو التقرير للعامة، فلا ترفع ملفات خاصة أو روابط دخول.</p>
+<p class="toolnote">يعرض التقرير القوائم التي فحصها مِرصاد تلقائيًا. استخدم البحث بالبصمة إن أمكن، ثم استورد تقريرًا مطابقًا من الخدمات المدعومة.</p>
+<div id="sourceStatus"></div><div id="directories"></div>
+<a class="srcLink" href="./SOURCES.txt" target="_blank" rel="noopener noreferrer">مصادر القوائم والتراخيص ↗</a>
+</dialog>
+
+<dialog id="settings" aria-labelledby="settingsTitle"><div class="spread"><h2 id="settingsTitle">خصوصية الفحص</h2><button class="close" aria-label="إغلاق">×</button></div>
+<p><label><input id="privateOnly" type="checkbox" autocomplete="off"> الاقتصار على القوائم المضمّنة</label></p><p>عند التفعيل يتوقف جلب قوائم GitHub وتنزيل محرّك قراءة النصوص من الخارج. قد تكون القوائم المتاحة أقدم وتغطيتها محدودة. تبقى قراءة رموز QR متاحة. تبقى روابط الخدمات الخارجية اختيارية.</p><p>يحمّل المتصفح البرنامج ثم ينفّذ الفحص على جهازك باستخدام Python وPyodide. لا نرسل محتوى الملف أو الرسالة أو الرابط إلى خادمنا. تتطلب قراءة لقطات الشاشة تنزيل مكوّنات OCR من jsDelivr، وقد يظهر للمزوّد عنوان اتصالك. يخزّن التطبيق موارده وقوائم المؤشرات محليًا لدعم الاستخدام دون شبكة. قد يسجّل خادم الاستضافة طلبات تحميل صفحات الموقع.</p>
+<p>نحمّل قوائم عامة من GitHub ونقارنها داخل المتصفح دون إرسال الرابط أو بصمة الملف. قد يرى مزوّد القوائم عنوان اتصال جهازك. عند اختيار رابط تقرير ملف في VirusTotal ينتقل المتصفح إلى الخدمة مع بصمة الملف فقط. للروابط افتح خدمة البحث بنفسك وأدخل العنوان العام فقط. لا تُدخل روابط خاصة أو بيانات دخول.</p>
+<p>يعرض سجل الجلسة عند تفعيله عشر نتائج كحد أقصى في ذاكرة الصفحة. تُمسح المدخلات والنتائج بعد ١٠ دقائق دون نشاط. يمكنك إنهاء الجلسة الآن.</p><button type="button" id="eraseNow" class="primary">مسح الجلسة الآن</button></dialog>
+<dialog id="about" aria-labelledby="aboutTitle"><div class="spread"><h2 id="aboutTitle">كيف يعمل مِرصاد؟</h2><button class="close" aria-label="إغلاق">×</button></div>
+<h3>الروابط والرسائل</h3><p>نستخدم نموذجًا إحصائيًا لبنية النطاقات دُرّب على بيانات PhiUSIIL، ولا نصنّف رابطًا عالي الخطورة من تقدير النموذج وحده. نفحص بنية الرابط دون زيارته، ونراجع أول عشرة روابط في الرسالة. يتعلّم نموذج Naive Bayes من 28 مثالًا تعليميًا بالعربية والإنجليزية لتمييز كلمات الاستدراج في النص والعنوان واسم الملف. أضفنا نموذجًا للرسائل الإنجليزية تدرب على 4058 رسالة من UCI وقواعد محلية لانتحال الجهات السعودية. قد يخطئ في فهم السياق.</p>
+<h3>الملفات والبصمات</h3><p>نقارن البصمات بقوائم منشورة، ونفحص المضيف والنطاقات الأعلى ومسارات الروابط والوجهات الظاهرة فيها. نقبل أي امتداد وحتى الملفات بلا امتداد. نقرأ الملفات الكبيرة على دفعات حسب قدرة جهازك. نقارن بعض الترويسات والامتدادات ونحسب SHA-256 من كامل الملف. لا نشغّل الملفات. للملفات حتى ٢٥ ميجابايت نراجع بنية المحتوى، وللأكبر نفحص البداية وبعض المؤشرات أثناء القراءة. يشمل فحص ZIP في الذاكرة حتى ٣٢ عنصرًا بحدّ ٢ ميجابايت للعنصر و٨ ميجابايت إجمالًا. لا نفكّ العناصر المشفّرة أو الأرشيفات المتداخلة. لا تكفي البصمة وحدها لإثبات السلامة.</p>
+<h3>كيف أفهم النتيجة؟</h3><p>يعني التحذير وجود إشارة تستحق المراجعة. قد تكون التقارير الخارجية قديمة أو ناقصة. استخدم مضاد فيروسات محدّثًا وتحقق من المصدر قبل الفتح.</p><h3>مصادر المطابقة</h3><p>تُستخدم نسخ مؤرخة لمسارات Phishing.Database وبصمات Volexity. تمثل Phishunt وHaGeZi وقائمة نطاقات Phishing Filter مؤشرات اشتباه. نفصل تطابق اسم النطاق عن تطابق المسار. لا يكفي غياب التشفير وحده لتصنيف التصيّد. تُجلب بقية القوائم عند الحاجة وتُحفظ في ذاكرة الصفحة حتى 30 دقيقة. عند التعذّر نحاول استخدام نسخة احتياطية مؤرخة. تعني أوقات الجلب وقت استلام القائمة، وقد تكون بياناتها أقدم.</p><a class="srcLink" href="./SOURCES.txt" target="_blank" rel="noopener noreferrer">المصادر وتراخيصها</a></dialog>
+<dialog id="history" aria-labelledby="historyTitle"><div class="spread"><h2 id="historyTitle">سجل الجلسة</h2><button class="close" aria-label="إغلاق">×</button></div>
+<p>آخر ١٠ تقارير في ذاكرة الصفحة. تُحذف عند إعادة تحميلها.</p><div id="list"></div><button id="clear" class="primary">مسح السجل</button></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const paths={bars:'M4 20V11H7V20ZM11 20V4H14V20ZM18 20V8H21V20Z',qr:'M3 3H9V9H3ZM15 3H21V9H15ZM3 15H9V21H3ZM15 15H18V18H21V21M15 21H16M21 15V16',mail:'M2 5H22V19H2ZM2 5L12 13L22 5',
+sun:'M17 12a5 5 0 1 1-10 0a5 5 0 1 1 10 0M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19',
+moon:'M20.8 14A9.2 9.2 0 0 1 10 3.2 9.2 9.2 0 1 0 20.8 14Z',
+scan:'M3 9V5Q3 3 5 3H9M15 3H19Q21 3 21 5V9M21 15V19Q21 21 19 21H15M9 21H5Q3 21 3 19V15M3 12H21',
+clock:'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2',
+info:'M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M12 11v6M12 7v.3',
+settings:'M4 6H9M15 6H20M4 18H12M18 18H20M9 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M12 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
+link:'M9.5 14.5l5-5M8 11l-3 3a4 4 0 0 0 5.7 5.7l3-3M16 13l3-3a4 4 0 0 0-5.7-5.7l-3 3',
+file:'M5 2H14L20 8V22H5ZM14 2V8H20M9 13H16M9 17H14',
+message:'M20 3H4Q2 3 2 5V16Q2 18 4 18H7V22L12 18H20Q22 18 22 16V5Q22 3 20 3ZM7 9H17M7 13H13',
+hash:'M10 3L6 21M18 3L14 21M4 9H21M3 15H20',
+globe:'M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M2 12H22M12 2C6 6 6 18 12 22C18 18 18 6 12 2Z',
+lock:'M5 10H19V21H5ZM8 10V7a4 4 0 0 1 8 0V10M12 14V17',
+spark:'M10 3Q11 12 19 12Q11 13 10 21Q9 13 2 12Q9 11 10 3ZM19 2V8M16 5H22',
+code:'M7 6L2 12L7 18M17 6L22 12L17 18M14 3L10 21',
+upload:'M12 16V3M6 9L12 3L18 9M3 16V21H21V16',
+print:'M6 8V3H18V8M6 17H3V9H21V17H18M6 14H18V22H6Z',
+warn:'M12 2L23 21H1ZM12 9V14M12 17v.2'};
+function icon(k){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),p=document.createElementNS(ns,'path');
+ for(const [name,v] of Object.entries({'aria-hidden':'true',viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.85','stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(name,v);
+ p.setAttribute('d',Object.hasOwn(paths,k)?paths[k]:'');svg.append(p);return svg}
+function paintTheme(){
+ const light=document.documentElement.dataset.mode==='light';
+ $('mode').replaceChildren(icon(light?'moon':'sun'));
+ $('mode').title=light?'التبديل إلى الوضع الداكن':'التبديل إلى الوضع الفاتح';
+ $('mode').setAttribute('aria-label',$('mode').title);
+ document.querySelector('meta[name="theme-color"]').content=getComputedStyle(document.documentElement).getPropertyValue('--pale').trim()
+}
+$('mode').onclick=()=>{
+ const next=document.documentElement.dataset.mode==='light'?'dark':'light';
+ document.documentElement.dataset.mode=next;
+ try{localStorage.setItem('mirsad-mode',next)}catch{}
+ paintTheme()
+};
+paintTheme();
+document.querySelectorAll('[data-i]').forEach(el=>el.prepend(icon(el.dataset.i)));
+let kind='url',file=null,records=[],busy=false;
+const labels={url:'رابط',file:'ملف',message:'رسالة',hash:'بصمة'};
+function fail(msg){$('error').textContent=msg;$('error').hidden=!msg}
+function change(k){
+ if(busy)return;
+ kind=k;$('message').placeholder='ألصق نص الرسالة بعد حذف أي معلومات خاصة';fail('');file=null;$('file').value='';$('filename').textContent='اختر ملفًا أو اسحبه هنا • جميع الامتدادات';
+ $('value').value=$('message').value='';
+ $('value').hidden=k==='message';$('box').hidden=k==='file';$('drop').hidden=k!=='file';$('message').hidden=k!=='message';
+ 
+ $('value').placeholder=k==='hash'?'ألصق بصمة SHA-256 من 64 خانة':'ألصق الرابط هنا أو اكتب اسم الموقع';
+ $('value').setAttribute('aria-label',labels[k]);$('inputIcon').replaceChildren(icon(k==='url'?'globe':k));
+ document.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===kind));
+ clearReport();document.querySelector('.hero').hidden=false;
+}
+document.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>change(b.dataset.kind));
+$('home').onclick=$('again').onclick=()=>{change(kind);window.scrollTo(0,0)};
+$('print').onclick=()=>window.print();
+function resetReport(){fail('');clearReport();document.querySelector('.hero').hidden=false}function choose(f){if(!f)return;resetReport();file=f;$('filename').textContent=showName(f.name);$('filename').textContent+=' — '+new Intl.NumberFormat('ar-SA').format(f.size)+' بايت'}
+$('drop').onclick=()=>$('file').click();$('file').onchange=e=>choose(e.target.files[0]);
+$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over')};
+$('drop').ondragleave=()=>$('drop').classList.remove('over');
+$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');choose(e.dataTransfer.files[0])};
+$('sample').onclick=()=>{
+ resetReport();
+ if(kind==='file')choose(new File(['Mirsad sample'],'demo.txt'));
+ else if(kind==='message')$('message').value='عطنا رمز البريد الإلكتروني حقك الآن وإلا راح نهكرك.';
+ else $('value').value=kind==='url'?'http://example.org/verify-account':'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+};
+const engine=new Worker('./engine.js?v=14');
+let receive=null,scanLimit;
+$('eraseNow').onclick=clearDevice;
+engine.onmessage=e=>{
+ if('progress' in e.data){$('meter').value=e.data.progress;$('percent').textContent=e.data.progress+'%';return}
+ if(e.data.ready){$('local').textContent='محرك بايثون جاهز';return}
+ if(e.data.failed){$('local').textContent='تعذّر تحميل المحرك. أعد تحميل الصفحة.'; $('go').disabled=true}
+ if(receive){clearTimeout(scanLimit);receive(e.data);receive=null}
+};
+engine.onerror=()=>{ $('local').textContent='تعذّر تشغيل بايثون. حدّث الصفحة.';$('go').disabled=true;
+ clearTimeout(scanLimit);if(receive)receive({error:'تعذّر إتمام الفحص.'});receive=null};
+const catalogs=[["recent", "Phishing Filter • 21–22 Dec 2026", "curbengh/phishing-filter/gh-pages/phishing-filter-domains.txt", "بلاغ سابق على المضيف • تنبيه تاريخي حتى لو حُذف من القائمة الحية", "d"],["cbhost", "Phishing Filter", "curbengh/phishing-filter/gh-pages/phishing-filter-domains.txt", "تنبيه عند تطابق اسم المضيف المنشور", "d"], ["cburl", "Phishing Filter", "curbengh/phishing-filter/gh-pages/phishing-filter-splunk.csv", "عنوان مطابق للمضيف والمسار المنشورين", "u"],["vo", "Volexity", "volexity/threat-intel/main/README.md", "مؤشرات ملفات من التقارير الأمنية • نسخة مضمّنة", "h"], ["hunt", "Phishunt", "0xDanielLopez/phishunt-feed/main/feed.txt", "نطاقات مُشتبه بها • إشارة تحذير", "d"], ["hz", "HaGeZi TIF", "hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt", "سمعة النطاقات • إشارة تحذير", "d"],["pa", "Phishing.Database", "Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE/phishing-domains-ACTIVE.manifest.txt", "النطاقات المبلّغ عنها • تحديث مباشر", "d"],["pt", "PhishTank", "Zaczero/pihole-phishtank/main/hosts.txt", "Zaczero • نطاقات التصيّد", "d"], ["uh", "URLhaus", "curbengh/urlhaus-filter/gh-pages/urlhaus-filter-hosts.txt", "curbengh • توزيع البرمجيات الضارة", "d"], ["sw", "ShadowWhisperer", "ShadowWhisperer/BlockLists/master/Lists/Malware", "نطاقات البرمجيات الضارة", "d"], ["sc", "ShadowWhisperer", "ShadowWhisperer/BlockLists/master/Lists/Scam", "نطاقات الاحتيال", "d"], ["mb", "MalwareBazaar", "romainmarcoux/malicious-hash/main/sources/bazaar.abuse.ch.sha256.txt", "Romain Marcoux • بصمات حديثة", "h"], ["up", "URLhaus", "romainmarcoux/malicious-hash/main/sources/urlhaus.abuse.ch.sha256.txt", "Romain Marcoux • بصمات الملفات", "h"], ["sb", "Signature Base", "Neo23x0/signature-base/master/iocs/hash-iocs.txt", "Florian Roth / Neo23x0 • مؤشرات الملفات", "h"], ["pd", "PhishDestroy", "phishdestroy/destroylist/main/rootlist/formats/primary_active/hosts.txt", "نطاقات التصيّد والاحتيال النشطة", "d"], ["pi", "Phishing.Database", "Phishing-Database/Phishing.Database/master/phishing-IPs-ACTIVE.txt", "عناوين IP مُبلّغ عنها", "d"], ["tu", "TweetFeed", "0xDanielLopez/TweetFeed/master/blocklists/urls.txt", "مسارات روابط أبلغ عنها المجتمع", "u"], ["pu", "Phishing.Database", "Phishing-Database/Phishing.Database/master/phishing-links-ACTIVE.txt", "عناوين تصيّد بمساراتها • نسخة محلية", "u"], ["tf", "TweetFeed", "0xDanielLopez/TweetFeed/master/blocklists/sha256.txt", "بصمات أبلغ عنها المجتمع", "h"], ["tm", "Tueri", "MicroHealthLLC/threat-signatures/main/dist/product/sha256.txt", "مؤشرات منشورة من Cisco Talos وESET عبر MicroHealth", "h"]];
+const reportArea=$('report');
+let selected=null, repWorker=null, sequence=0;
+function element(tag,text,cls=''){
+ const n=document.createElement(tag);n.textContent=text;n.className=cls;return n
+}
+const directory=[
+ ['خدمات تدعم استيراد تقاريرها',[
+ ['VirusTotal','تقرير API v3 لرابط أو بصمة','https://www.virustotal.com/gui/home/search'],
+ ['urlscan.io','نتيجة فحص الرابط الأصلي','https://urlscan.io/search/'],
+ ['Triage','تقرير تحليل سلوكي لرابط أو ملف','https://tria.ge/docs/cloud-api/search/'],
+ ['MetaDefender Cloud','نتائج محركات فحص الملف','https://metadefender.opswat.com/']]],
+ ['السمعة والفحص الخارجي',[
+ ['Cisco Talos','استعلام يدوي ببصمة الملف','https://www.talosintelligence.com/talos_file_reputation'],
+ ['PolySwarm','سمعة الملفات عبر عدة محركات','https://polyswarm.network/'],
+ ['Kaspersky OpenTIP','الروابط وعناوين IP وبصمات الملفات','https://opentip.kaspersky.com/'],
+ ['VirSCAN','خدمة خارجية لفحص الملفات','https://www.virscan.org/'],
+ ['MalwareBazaar','معلومات عن مصدر بصمات التهديدات','https://bazaar.abuse.ch/faq/']]],
+ ['التحليل المتخصّص عبر الإنترنت',[
+ ['Joe Sandbox Cloud','تحليل سلوك الملفات في بيئة معزولة','https://www.joesecurity.org/joe-sandbox-cloud'],
+ ['MetaDefender Aether','تحليل الملفات والروابط عبر FileScan.io','https://www.filescan.io/'],
+ ['Intezer Analyze','تحليل البرمجيات ومقارنة الشيفرة','https://analyze.intezer.com/']]],
+ ['أدوات تحتاج تثبيتًا أو بيئة مستقلة',[
+ ['CAPE Sandbox','توثيق بيئة تحليل معزولة','https://capev2.readthedocs.io/en/latest/'],
+ ['PEStudio','تحليل ملفات ويندوز دون تشغيلها','https://winitor.com/'],
+ ['REMnux','مجموعة أدوات للتحليل المتخصّص','https://docs.remnux.org/']]]
+];
+for(const [title,services] of directory){
+ const section=element('section','');section.append(element('h3',title));
+ for(const [name,details,href] of services){
+   const a=element('a','');a.href=href;a.rel='noopener noreferrer nofollow';a.target='_blank';
+   a.append(element('bdi',name+' ↗'),element('small',details));section.append(a)
+ }
+ $('directories').append(section)
+}
+$('copyhash').onclick=async()=>{
+ try{await navigator.clipboard.writeText(selected.digest);$('copyhash').textContent='تم النسخ'}
+ catch{$('copyhash').textContent='حدّد البصمة وانسخها يدويًا'}
+};
+
+function clearReport(){
+ if(!$('remember8').checked&&!bulk){records.forEach(a=>clearTimeout(a.timer));records=[]}
+
+ selected=null;reportArea.hidden=true
+}
+function drawRow(parent,name,detail,state,label,description=''){
+ const row=element('div','','provider');
+ const main=element('div','','providerName');
+ main.append(element('bdi',name),element('small',detail));
+ const badge=element('span',label,'pill '+state);
+ row.append(main,badge);
+ if(description)row.append(element('small',description,'detail'));
+ parent.append(row)
+}
+function getSummary(r){
+ const found=r.sources.filter(s=>s.hits>0&&!['hz','hunt','cbhost','recent'].includes(s.id));
+ if(r.local.level==='danger')return r.local;
+ if(r.local.title.includes('EICAR')&&!r.vt?.bad&&!found.some(x=>x.member))return r.local;
+ if(!found.length&&r.vt?.bad)return {level:'danger',title:'تحذير في تقرير خارجي',advice:'صنّف محرك واحد على الأقل العنصر بأنه ضار في التقرير الخارجي. لا تفتحه قبل التحقق.'};
+ if(found.length){
+  const file=!!r.digest;
+  if(file&&!found.some(x=>x.type==='h'))return {level:'danger',title:'خطر مرتفع • رابط مُبلّغ عنه داخل الملف',advice:'تطابق عنوان مضمّن في الملف. لا تتبع الرابط. لا يعني هذا تطابق بصمة الملف نفسه.'};
+  return {level:'danger',title:file?(found.some(x=>x.member)?'خطر مرتفع • تطابقت بصمة داخل الأرشيف':'خطر مرتفع • تطابقت بصمة الملف'):(found.some(x=>x.type==='u')?'خطر مرتفع • تطابق عنوان الرابط':'خطر مرتفع • مضيف مُبلّغ عنه'),
+   advice:file?'لا تشغّل الملف. تحقّق من مصدره وافحصه ببرنامج حماية محدّث.':'لا تفتح الرابط ولا تدخل بياناتك. تحقّق من الجهة عبر تطبيقها الرسمي.'}
+ }
+ if(r.vt?.suspect)return {level:'warn',title:'اشتباه في تقرير خارجي',advice:'توقّف وتحقق من المصدر قبل المتابعة.'};
+ if(r.local.level==='warn')return r.local;
+ if(r.sources.some(x=>x.hits&&x.id==='recent')&&!r.sources.some(x=>x.hits&&x.id!=='recent'))return {level:'warn',title:'بلاغ سابق على هذا المضيف',advice:'ظهر اسم المضيف في سجل 21–22 ديسمبر 2026. قد يكون البلاغ تغيّر أو أُزيل. تحقّق من الجهة قبل إدخال بياناتك.'};
+ if(r.sources.some(x=>x.hits&&['hunt','hz','cbhost'].includes(x.id)))return {level:'warn',title:'النطاق مدرج في قائمة اشتباه',advice:'قد يضم النطاق صفحات مختلفة. تجنّب إدخال بياناتك إلى أن تتحقق من الجهة.'};
+ if(r.sources.some(s=>s.similar))return {level:'warn',title:'اسم الموقع يشبه مواقع مُبلّغًا عنها',advice:'ظهر اسم مشابه على خدمة الاستضافة نفسها. لم يطابق العنوان بلاغًا مباشرًا. تحقّق من الجهة قبل إدخال بياناتك.'};
+ if(r.sources.some(s=>s.parent))return {level:'warn',title:'تحذير بشأن نطاق أعلى',advice:'ظهر النطاق الأعلى في قائمة تهديدات، وقد يستضيف مواقع مختلفة. تحقّق من العنوان قبل المتابعة.'};
+ const n=r.sources.length,complete=r.sources.filter(x=>['live','bundle','snapshot'].includes(x.mode)).length;
+ if(r.sources.some(s=>s.mode==='pending'))return {level:'pending',title:'جارٍ التحقق من القوائم',advice:'اكتمل تحليل المدخل. وصلتنا نتائج '+complete+' من '+n+' قوائم.'};
+ if(r.sources.some(s=>s.mode==='error'||s.mode==='snapshot'))return {level:'unknown',title:r.kind==='url'&&r.facts.some(x=>x.startsWith('نطاق معروف'))?'نطاق معروف • فحص جزئي':'الفحص محدود',advice:!complete?'تعذّر الوصول إلى القوائم. أعد المحاولة قبل الاعتماد على النتيجة.':'لم نجد تطابقًا، لكن بعض القوائم لم تتحدّث أو تعذّر جلبها. أعد التحقق أدناه.'};
+ if(r.kind==='url'&&r.protocol==='HTTP'&&!r.signs.length)return r.local;
+ if(n&&complete===n&&r.kind==='url'&&!r.signs.length){
+  const known=r.facts.some(x=>x.startsWith('نطاق معروف'));
+  return known?{level:'clear',title:'نطاق معروف ولم نجد بلاغًا مطابقًا',advice:'قارنّا العنوان مع '+n+' قوائم. لم نفتح الصفحة أو نفحص وجهتها النهائية. لا تشارك رمز التحقق.'}:{level:'unknown',title:'لم نجد بلاغًا مطابقًا للرابط',advice:'فحصنا العنوان مقابل '+n+' قوائم. قد تفوتنا صفحات تصيّد جديدة. إذا طلب الرابط تسجيل الدخول أو الدفع، افتح تطبيق الجهة مباشرة.'};
+ }
+ if(n&&complete===n&&r.digest&&!r.signs.length)return {level:'neutral',title:'لا تطابق لبصمة '+(r.kind==='hash'?'الملف':'هذا الملف'),advice:'لم تظهر البصمة في القوائم المتاحة. لا يكفي ذلك للحكم على المحتوى. افحص الملف بمضاد فيروسات محدّث قبل تشغيله.'};
+ if(r.kind==='message'&&n&&!r.signs.length)return {level:'neutral',title:'لم نرصد مؤشرات احتيال في الرسالة',advice:'لم نجد تطابقًا لروابطها. تأكّد من هوية المرسل قبل مشاركة أي بيانات.'};
+ return r.local
+}
+$('jumpLists').onclick=()=>$('listDetails').focus();
+function syncSummary(r){
+ Object.assign(r,getSummary(r));
+ if(selected!==r)return;
+ $('summary').className='summary '+r.level;
+ $('mark').replaceChildren(icon(['warn','danger'].includes(r.level)?'warn':'info'));
+ $('title').textContent=r.title;$('advice').textContent=r.advice;
+ const vtDirect=r.reports?.find(x=>x.direct);
+ if(vtDirect){
+  const {bad,suspect,date,engines}=vtDirect;
+  $('advice').textContent='VirusTotal • '+date+' • ضار '+bad+'، مشتبه '+suspect+'، إجمالي النتائج '+engines.length+' بما فيها غير الحاسمة. '+r.advice
+ }
+ const items=$('providerRows');items.replaceChildren();
+ const list=r.sources,done=list.filter(s=>['live','snapshot','bundle'].includes(s.mode)),positive=done.filter(s=>s.hits),pending=list.filter(s=>s.mode==='pending');
+ const imported=r.reports?.length||0;$('jumpLists').hidden=!list.length;
+ $('hostLine').hidden=!r.host;
+ $('hostName').textContent=r.host||'';
+ $('transport').textContent=r.protocol||'';
+ $('stats').hidden=!list.length;
+ $('statProgress').hidden=!pending.length;$('statProgress').max=list.length||1;$('statProgress').value=list.length-pending.length;
+ const org=r.facts.find(x=>x.startsWith('نطاق معروف'));
+ $('semantic').hidden=!org||r.kind!=='url';$('semantic').textContent=org||'';
+ if($('board').open)dashboard();
+ if($('toolbox').open)status8();
+ $('statDone').textContent=done.length+' / '+list.length;
+ $('statHits').textContent=positive.length||(!pending.length&&done.length?'0':'—');
+ $('statFlags').textContent=r.signs.length;
+ $('reach').textContent=(r.kind==='hash'?'اقتصر الفحص على البصمة، ولم نتلقَّ الملف.':r.kind==='file'?(r.hosts?.length?'فحصنا بصمة الملف وعناوين داخله دون فتحها.':'حلّلنا الملف دون تشغيله.'):r.kind==='message'?'حلّلنا النص محليًا دون التحقّق من هوية المرسل.':'فحصنا العنوان دون فتح الصفحة أو تتبّع التحويلات.')+(imported?' عدد التقارير الخارجية '+imported+'.':'');
+ $('coverage').hidden=!list.length;
+ $('coverage').textContent=done.length+' / '+list.length;
+ const missed=list.filter(s=>s.mode==='error').length, stale=list.filter(s=>s.mode==='snapshot').length;
+ $('coverageInfo').textContent=!list.length?'تحليل النص دون روابط قابلة للمطابقة.':pending.length?'بانتظار '+pending.length+' من القوائم.':(missed||stale)?'قوائم غير متاحة '+missed+' • نسخ احتياطية '+stale:list.some(s=>s.similar)?'تشابه الاسم تنبيه تقديري، ولا يُحسب ضمن التطابقات المباشرة.':positive.length?'راجع القوائم التي رصدت تطابقًا أدناه.':'يعرض كل صف نتيجة المطابقة وتاريخ جلب القائمة.';
+ $('disclaimer').textContent=list.length?'القوائم تكشف تهديدات معروفة وقد تفوتها تهديدات جديدة. لا يضمن الفحص سلامة المحتوى.':'لا تشارك كلمات المرور أو رموز التحقق.';
+ const extra=$('matchEvidence');extra.replaceChildren();extra.hidden=!positive.length;
+ for(const s of positive){
+  const what=s.member?'بصمة ملف داخل الأرشيف':s.type==='h'?'البصمة':s.type==='u'?'عنوان الرابط بمساره':'المضيف';
+  extra.append(element('li','تطابق في قائمة '+s.name+' • '+what+' • '+s.detail+'.'))
+ }
+ if(r.kind==='message'){
+  const ask=r.signs.some(t=>t.startsWith('طلب مشاركة')), threat=r.signs.some(t=>t.startsWith('تهديد'));
+  drawRow(items,'الرموز وبيانات الدخول','تحليل مِرصاد المحلي',ask?'hit':'none',ask?'طلب حسّاس':'لم يُرصد طلب');
+  drawRow(items,'التهديد والابتزاز','تحليل مِرصاد المحلي',threat?'hit':'none',threat?'رُصد تهديد':'لم يُرصد تهديد');
+ }
+ for(const s of list){
+  const {name,detail,mode,count,hits,asof}=s;
+  const label=mode==='pending'?'جارٍ الفحص…':mode==='error'?'غير متاح':hits?'تطابق':s.similar?'تشابه اسم':s.parent?'نطاق أعلى':'لا تطابق';
+  let extra=mode==='error'?'لم تُحتسب هذه القائمة.':mode==='pending'?'':(mode==='live'?'جُلبت القائمة في ':mode==='bundle'?'نسخة مضمّنة من ':'نسخة احتياطية من ')+new Date(asof).toLocaleString('ar-SA-u-ca-gregory-nu-latn',{dateStyle:'medium',timeStyle:'short'})+' • '+count.toLocaleString('en-US')+' '+(r.digest?'بصمة':s.type==='u'?'عنوان رابط':s.id==='pi'?'عنوان IP':'نطاقًا');
+  drawRow(items,name,detail,hits?(['hz','hunt','cbhost','recent'].includes(s.id)?'stale':'hit'):s.similar||s.parent||mode==='error'||mode==='snapshot'?'stale':'none',label,extra);
+ }
+ $('retry').hidden=!list.some(s=>s.mode==='snapshot'||s.mode==='error')||pending.length>0;
+ $('vtArea').hidden=r.kind==='message';
+ $('formats').textContent=r.digest?'يدعم تقارير VirusTotal وTriage وMetaDefender Cloud المطابقة لبصمة الملف.':'يدعم تقارير VirusTotal وTriage وurlscan.io المطابقة للرابط الأصلي.';
+ $('status').textContent=imported?(r.reports.some(x=>x.direct)?'تقرير سابق من موصّل جهازك. راجع تاريخ التحليل. ':'')+(r.reports.some(x=>!x.direct)?'لم نتحقّق من أصالة التقارير المستوردة يدويًا.':''):'الاستيراد محلي. لا تُرسل بياناتك تلقائيًا إلى هذه الخدمات.';
+ $('vtEngines').replaceChildren();
+ for(const report of r.reports||[]){
+  const {name,bad,suspect,engines,date}=report;
+  const box=element('details','');box.append(element('summary',name+' • '+date+' • ضار '+bad+'، مشتبه '+suspect+'، النتائج '+engines.length));
+  for(const [engine,label,verdict] of engines)drawRow(box,engine,'',verdict,label);
+  $('vtEngines').append(box)
+ }
+ $('print').disabled=!!pending.length;
+}
+function receiveSource({data}){
+ const record=records.find(r=>r.token===data.token);
+ if(!record)return;
+ const source=record.sources.find(s=>s.id===data.id);
+ if(!source||source.mode!=='pending')return;
+ Object.assign(source,data);syncSummary(record);
+ if(!record.sources.some(s=>s.mode==='pending'))clearTimeout(record.timer);
+}
+function startSources(r){
+ const groups={h:r.digest?[r.digest,...(r.members||[])]:[],d:r.hosts,u:r.paths||[]};
+ const hasIP=groups.d.some(h=>h.includes(':')||/^\d+\./.test(h)&&/^\d+(\.\d+){3}$/.test(h));
+ r.sources=catalogs.filter(f=>groups[f[4]].length&&(f[0]!=='recent'||Date.now()<=Date.parse('2026-12-21T00:19:57Z')+30*86400000)&&(f[0]!=='pi'||hasIP)).map(([id,name,,detail,type])=>({id,name,detail,type,mode:'pending'}));
+ r.token=++sequence;
+ if(!r.sources.length)return;
+ const token=r.token;
+ const failSources=()=>{for(const s of r.sources)if(s.mode==='pending')receiveSource({data:{token,id:s.id,mode:'error'}})};
+ r.timer=setTimeout(failSources,43000);
+ try{
+  if(!repWorker){
+   repWorker=new Worker('./intel.js?v=14');
+   repWorker.onmessage=receiveSource;
+   repWorker.onerror=()=>{repWorker?.terminate();repWorker=null;for(const a of records){for(const s of a.sources)if(s.mode==='pending')s.mode='error';syncSummary(a)}}
+  }
+  repWorker.postMessage({bundled:$('privateOnly').checked,groups,token,parents:r.parents||[],ids:r.sources.map(x=>x.id)})
+ }catch{failSources()}
+}
+$('retry').onclick=()=>{
+ const r=selected;if(!r)return;
+ if(!records.some(a=>a.sources.some(s=>s.mode==='pending'))){repWorker?.terminate();repWorker=null}
+ startSources(r);syncSummary(r);
+};
+function show(r){
+ selected=r;$('copyhash').textContent='نسخ البصمة';
+ const link=$('external');link.hidden=r.kind==='message';
+ link.href=r.digest?'https://www.virustotal.com/gui/file/'+r.digest:'https://www.virustotal.com/gui/home/url';
+ link.textContent=r.digest?'فتح تقرير البصمة على VirusTotal':'الانتقال إلى VirusTotal';
+ document.querySelector('.hero').hidden=true;
+ $('rtype').textContent=r.rtype;$('when').textContent=r.when;
+ for(const k of ['facts','signs']){
+  $(k).replaceChildren();$(k).hidden=!r[k].length;
+  r[k].filter(x=>k!=="facts"||r.kind!=="url"||!x.startsWith("نطاق معروف")).forEach(line=>$(k).append(element('li',line)))
+ }
+ $('digest').hidden=!r.digest;$('hex').textContent=r.digest;
+ $('vtMessage').textContent='';$('vtFile').value='';
+ syncSummary(r);
+ $('vtArea').open=!!r.vt;reportArea.hidden=false;reportArea.focus({preventScroll:true});if(matchMedia('(max-width: 959px)').matches)reportArea.scrollIntoView({block:'start'});else window.scrollTo(0,0);
+}
+async function fingerprintUrl(value){
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
+ return Array.from(new Uint8Array(digest)).join('-')
+}
+// Local, unverified JSON only. An exact target match cannot authenticate the report.
+async function parsePartner(payload,r){
+  const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+  if(!object(payload))return null;
+  const invalid=()=>{throw Error('تقرير غير مكتمل أو تعذّر تفسير تصنيفاته. استخدم نتيجة JSON نهائية.')};
+  function matchFile(hash){
+    if(typeof hash!=='string'||!/^[a-fA-F0-9]{64}$/.test(hash)||hash.toLowerCase()!==r.digest)
+      throw Error('بصمة الملف الأصلي في التقرير لا تطابق بصمة الفحص.');
+  }
+  async function matchUrl(raw){
+    let parsed;
+    if(typeof raw==='string'&&raw.length<=8192&&!/[\u0000-\u001f\u007f\\]/.test(raw)){
+      try{parsed=new URL(raw)}catch{}
+    }
+    if(!parsed||!['https:','http:'].includes(parsed.protocol)||r.digest||!r.expectedUrl||
+       await fingerprintUrl(parsed.href)!==r.expectedUrl)
+      throw Error('عنوان الطلب الأصلي في التقرير لا يطابق الرابط المفحوص.');
+  }
+  const engines=[];
+  const rank={hit:0,stale:1,none:2};
+  function finish(name,stamp){
+    engines.sort((a,b)=>rank[a[2]]-rank[b[2]]);
+    const bad=engines.filter(row=>row[2]==='hit').length;
+    const suspect=engines.filter(row=>row[2]==='stale').length;
+    const time=typeof stamp==='string'&&stamp.length<=64&&/^\d{4}-\d\d-\d\d/.test(stamp)?Date.parse(stamp):NaN;
+    const date=Number.isFinite(time)?new Date(time).toISOString().slice(0,10):'التاريخ غير متاح';
+    return {name,bad,suspect,engines,date};
+  }
+  // https://urlscan.io/docs/result/ — task.url precedes redirects. page.url can differ.
+  if(object(payload.verdicts)&&object(payload.task)){
+    await matchUrl(payload.task.url);
+    const summaries=[payload.verdicts.overall,payload.verdicts.urlscan].filter(object);
+    let explicit=false,malicious=false,score=null;
+    for(const row of summaries){
+      if(row.malicious!==undefined){
+        if(typeof row.malicious!=='boolean')invalid();
+        explicit=true;malicious ||= row.malicious;
+      }
+      if(row.score!==undefined){
+        if(!Number.isInteger(row.score)||row.score< -100||row.score>100)invalid();
+        score=score===null?row.score:Math.max(score,row.score);
+      }
+    }
+    if(!explicit&&score===null)invalid();
+    const bad=malicious||score===100;
+    const label=bad?'ضار':score>0?'درجة موجبة تستدعي الحذر':'لا تصنيف ضار صريح';
+    engines.push(['urlscan.io',label+(score===null?'':' ('+score+')'),bad?'hit':score>0?'stale':'none']);
+    return finish('urlscan.io',payload.task.time);
+  }
+  // https://tria.ge/docs/cloud-api/{samples,static-report,overview-report}/
+  // https://tria.ge/docs/scoring/ — only score 10 is "known bad".
+  const isSummary=typeof payload.sample==='string'&&typeof payload.status==='string'&&'score' in payload;
+  const isAnalysis=object(payload.sample)&&object(payload.analysis)&&
+    (Array.isArray(payload.files)||Array.isArray(payload.targets)||typeof payload.sample.id==='string');
+  if(isSummary||isAnalysis){
+    if(isSummary&&payload.status!=='reported')invalid();
+    const sample=isSummary?payload:payload.sample;
+    const analysis=isSummary?payload:payload.analysis;
+    const score=analysis.score;
+    if(!Number.isInteger(score)||score<1||score>10)invalid();
+    if(r.digest){
+      if(sample.kind==='url')invalid();
+      if(Array.isArray(payload.files)){
+        if(payload.files.length>5000)invalid();
+        const roots=payload.files.filter(f=>object(f)&&f.depth===0);
+        if(roots.length!==1||roots[0].error)invalid();
+        matchFile(roots[0].sha256);
+        if(sample.sha256!==undefined)matchFile(sample.sha256);
+      }else matchFile(sample.sha256);
+    }else{
+      if(sample.kind&&sample.kind!=='url')invalid();
+      await matchUrl(sample.target);
+    }
+    const label=score===10?'ضار':score>=8?'يُرجّح أنه ضار':score>=5?'سلوك مشتبه':score>=2?'يُرجّح عدم الضرر':'لم يُرصد سلوك ضار';
+    engines.push(['Triage',label+' ('+score+'/10)',score===10?'hit':score>=5?'stale':'none']);
+    return finish('Triage',analysis.reported||sample.completed||sample.created||sample.submitted);
+  }
+  // https://www.opswat.com/docs/mdcloud/metadefender-cloud-api-v4/file-lookupbydataid
+  // https://www.opswat.com/docs/mdcore/v5.24.1/metascan-engines/av-engine-return-code
+  if(object(payload.file_info)&&object(payload.scan_results)){
+    matchFile(payload.file_info.sha256);
+    const s=payload.scan_results;
+    if((s.progress_percentage!==undefined&&s.progress_percentage!==100)||!object(s.scan_details))invalid();
+    const names=Object.keys(s.scan_details);
+    if(!names.length||names.length>500)invalid();
+    const codes=new Map([[0,'لم يرصد'],[1,'ضار'],[2,'مشتبه'],[3,'فشل الفحص'],[10,'لم يُفحص'],
+      [19,'أُلغي الفحص'],[22,'برنامج قد يكون غير مرغوب'],[23,'صيغة غير مدعومة']]);
+    for(const name of names){
+      const code=s.scan_details[name]?.scan_result_i;
+      if(!codes.has(code)||!name.trim()||name.length>80||/[<>\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(name))invalid();
+      engines.push([name,codes.get(code),code===1?'hit':code===2||code===22?'stale':'none']);
+    }
+    // A malicious aggregate with no corresponding engine must not appear as zero detections.
+    if(s.scan_all_result_i===1&&!engines.some(row=>row[2]==='hit'))invalid();
+    if((s.total_detected_avs>0||s.scan_all_result_i===2)&&!engines.some(row=>row[2]!=='none'))invalid();
+    if(!names.some(name=>[0,1,2,22].includes(s.scan_details[name].scan_result_i)))invalid();
+    return finish('MetaDefender Cloud',s.start_time);
+  }
+  return null;
+}
+
+async function parseVT(raw,r){
+ const payload=JSON.parse(raw);if(!payload||typeof payload!=='object'||Array.isArray(payload))throw Error('صيغة التقرير غير صحيحة.');const partner=await parsePartner(payload,r);if(partner)return partner;const obj=payload.data||payload;
+ const attr=obj.attributes||obj;
+ if(r.digest){
+  if(String(attr.sha256||obj.id||'').toLowerCase()!==r.digest || (obj.id && String(obj.id).toLowerCase()!==r.digest))throw Error('بصمة التقرير مختلفة عن بصمة الفحص.');
+ }else{
+  if(typeof attr.url!=='string'||await fingerprintUrl(new URL(attr.url).href)!==r.expectedUrl)throw Error('عنوان التقرير لا يطابق الرابط المفحوص.');
+ }
+ const labels=new Map([['malicious','ضار'],['suspicious','مشتبه'],['undetected','لم يرصد'],['harmless','غير ضار بحسب المحرك'],['timeout','انتهت المهلة'],['confirmed-timeout','انتهت المهلة'],['failure','تعذّر التحليل'],['type-unsupported','نوع غير مدعوم']]);
+ const map=attr.last_analysis_results;
+ if(!map||typeof map!=='object'||Array.isArray(map)||Object.keys(map).length<1||Object.keys(map).length>500)throw Error('صيغة غير مدعومة. اختر تقرير JSON من الخدمات الموضحة أعلاه.');
+ let bad=0,suspect=0;const engines=[];
+ for(const [name,row] of Object.entries(map)){
+  const c=row?.category;
+  if(!name.trim()||!labels.has(c)||/[<>\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name)||name.length>80)throw Error('تعذّرت قراءة أحد تصنيفات المحركات.');
+  if(c==='malicious')bad++;
+  if(c==='suspicious')suspect++;
+  engines.push([name.slice(0,80),labels.get(c),c==='malicious'?'hit':c==='suspicious'?'stale':'none'])
+ }
+ engines.sort((x,y)=>['hit','stale','none'].indexOf(x[2])-['hit','stale','none'].indexOf(y[2]));
+ const date=Number.isFinite(attr.last_analysis_date)?new Date(attr.last_analysis_date*1000).toISOString().slice(0,10):'التاريخ غير متاح';
+ return {name:'VirusTotal',bad,suspect,engines,date}
+}
+let vtPin='';
+$('vtLive').onclick=async()=>{
+ const btn=$('vtLive'),msg=$('vtMessage'),r=selected;
+ if(!r||r.kind==='message'||btn.disabled)return;
+ btn.disabled=true;
+ try{
+  if($('privateOnly').checked)throw Error('وضع القوائم المضمّنة يمنع الاتصال الخارجي.');
+  if(r.reports?.some(x=>x.direct))throw Error('تقرير VirusTotal مضاف بالفعل لهذا الفحص.');
+  if(r.reports?.length>=8)throw Error('وصلت لحد التقارير لهذا الفحص.');
+  let target=r.digest;
+  if(!target){
+   let v=$('value').value.trim();
+   const u=new URL(/^https?:\/\//i.test(v)?v:'https://'+v.replace(/^\/\//,''));
+   if(await fingerprintUrl(u.href)!==r.expectedUrl)throw Error('تغيّر العنوان. أعد فحص الرابط قبل الاستعلام.');
+   if(u.username||u.password||/[?#]/.test(u.href)||!['https:','http:'].includes(u.protocol))throw Error('لحماية الخصوصية، لا ندعم إرسال عنوان فيه بيانات دخول أو استعلام أو جزء بعد #.');
+   target=u.href
+  }
+  if(r!==selected)return;
+  const what=r.digest?'بصمة SHA-256 فقط دون الملف':'الرابط الكامل بما فيه المسار، وقد يحتوي معلومات خاصة';
+  if(!confirm('سيُرسل '+what+' عبر موصّل جهازك إلى VirusTotal لطلب تقرير سابق. لا ترسل معلومات حساسة. هل توافق؟'))return;
+  if(!vtPin)vtPin=(prompt('أدخل رمز الاقتران من ٨ أرقام الذي يعرضه برنامج MirsadVT على جهازك. لا تدخل مفتاح API هنا.')||'').trim();
+  if(!/^[0-9]{8}$/.test(vtPin)){vtPin='';throw Error('شغّل الموصّل على جهازك ثم أدخل رمز الاقتران فقط.')}
+  msg.textContent='جارٍ طلب التقرير من موصّل جهازك…';
+  const response=await fetch('http://127.0.0.1:18877/report',{method:'POST',mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json','X-Mirsad-Code':vtPin},body:JSON.stringify({target})});
+  if(selected!==r)return;
+  if(!response.ok){
+   if([403,423].includes(response.status))vtPin='';
+   throw Error(({400:'العنوان محلي أو غير مدعوم.',401:'المفتاح غير صالح. حدّثه في الموصّل.',403:'رمز الاقتران غير صحيح.',404:'لا يوجد تقرير سابق لهذا العنصر. هذا لا يثبت سلامته.',423:'انتهت الجلسة. أعد تشغيل الموصّل.',429:'بلغت حد الطلبات. حاول لاحقًا.'})[response.status]||'تعذّر الحصول على تقرير صالح من VirusTotal.')
+  }
+  const report=await parseVT(await response.text(),r);
+  if(selected!==r||$('privateOnly').checked)return;
+  report.direct=true;report.name='VirusTotal • عبر موصّل جهازك';
+  r.reports??=[];r.reports.push(report);
+  r.vt={bad:r.reports.some(t=>t.bad>0),suspect:r.reports.some(t=>t.suspect>0)};
+  syncSummary(r);msg.textContent='أُضيف التقرير السابق بعد مطابقة الهدف. عدد نتائج المحركات '+report.engines.length+'. لم نطلب فحصًا جديدًا.';
+ }catch(e){if(selected===r)msg.textContent=e.name==='Error'?e.message:'تعذّر الاتصال. شغّل الموصّل على هذا الجهاز وتحقّق من إذن الاتصال المحلي.'}
+ finally{btn.disabled=false}
+};
+
+
+$('vtImport').onclick=()=>$('vtFile').click();
+$('vtFile').onchange=async e=>{
+ const f=e.target.files[0],r=selected;e.target.value='';
+ if(!f||!r)return;
+ try{
+  if(f.size>5*1024*1024)throw Error('حجم التقرير أكبر من 5 ميجابايت.');
+  const doc=await f.text();
+  if(selected!==r)return;
+  const vt=await parseVT(doc,r);if(selected!==r)return;r.reports=r.reports||[];
+  if(r.reports.length>=8)throw Error('وصلت لحد ثمانية تقارير لهذا الفحص.');
+  r.reports.push(vt);
+  r.vt={bad:r.reports.some(t=>t.bad>0),suspect:r.reports.some(t=>t.suspect>0)};
+  syncSummary(r);$('vtMessage').textContent='تمت إضافة نتائج التقرير. '+vt.name;
+ }catch(err){$('vtMessage').textContent=err.name==='Error'?err.message:'تعذّرت قراءة تقرير JSON صالح.'}
+};
+
+function historyList(){
+ $('list').replaceChildren();$('clear').hidden=!records.length;
+ if(!$('remember8').checked){$('list').textContent='سجل الجلسة متوقف.';return}
+ if(!records.length)$('list').textContent='لا توجد فحوصات بعد.';
+ for(const r of records){
+  let b=document.createElement('button');b.textContent=r.rtype+' — '+r.title+' ('+r.when+')';
+  b.onclick=()=>{$('history').close();change(r.kind);show(r)};$('list').append(b)
+ }
+}
+$('clear').onclick=clearDevice;
+document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{if(busy&&b.dataset.open==='history')return;
+ const id=b.dataset.open;
+ if(id==='board')dashboard();if(id==='toolbox')status8();if(id==='history')historyList();$(id).showModal()
+});
+document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+$('form').onsubmit=async e=>{
+ e.preventDefault();if(busy)return;fail('');
+
+ const body=kind==='file'?file:$(kind==='message'?'message':'value').value.trim();
+ if(!body)return fail(kind==='file'?'اختر ملفًا أولًا.':'أدخل قيمة للفحص أولًا.');
+
+
+ $('fileProgress').hidden=kind!=='file';$('meter').value=0;$('percent').textContent='0%';
+ busy=true;$('form').inert=true;$('report').hidden=true;$('go').textContent='جارٍ الفحص…';
+ try{
+  const r=await new Promise(resolve=>{receive=resolve;document.body.dataset.scanned='1';activity();
+  scanLimit=setTimeout(()=>{engine.terminate();receive=null;$('go').disabled=true;stopRun=true;
+   resolve({error:'توقف الفحص لتجاوز المهلة. حدّث الصفحة ثم أعد المحاولة.'})},kind==='file'?Math.min(600000,90000+body.size/5000):35000);
+  engine.postMessage({kind,body})});
+  if(r.error)return fail(r.error);
+  r.rtype='تقرير فحص '+labels[kind];r.kind=kind;r.when=new Date().toLocaleTimeString('ar-SA',{hour:'2-digit',minute:'2-digit'});
+  r.local={level:r.level,title:r.title,advice:r.advice};
+  r.hosts=r.hosts||[];r.hostCount=r.hosts.length;
+  if(kind==='url')try{
+    const parsed=new URL(/^https?:\/\//i.test(body)?body:'https://'+body.replace(/^\/\//,''));
+    r.host=parsed.hostname.toLowerCase().replace(/\.$/,'');r.protocol=parsed.protocol.slice(0,-1).toUpperCase();
+    if(!r.hosts.includes(r.host)){
+      r.hosts.push(r.host);r.signs.push('يختلف تفسير المتصفح لاسم المضيف. راجع الاسم المعروض بعناية.');
+      if(!['warn','danger'].includes(r.local.level))r.local={level:'warn',title:'تحقّق من اسم المضيف',advice:'لا تفتح الرابط قبل التحقق من وجهته.'};
+    }
+    r.facts=r.facts.filter(t=>!t.startsWith('المضيف الفعلي')&&!t.startsWith('فحصنا العناوين'));
+    const parts=r.host.split('.');
+    if(!r.host.includes(':')&&!/^\d+\./.test(r.host)){
+      const depth=parts.at(-1).length===2&&/^(edu|ac|org|gov|net|com|co)$/.test(parts.at(-2))?3:2;
+      if(parts.length>depth)r.facts.unshift('النطاق الأعلى في العنوان هو ⁦'+parts.slice(-depth).join('.')+'⁩.');
+    }
+    r.facts.push(parsed.protocol==='https:'?'يبدأ العنوان بـ HTTPS. هذا وحده لا يثبت هوية الموقع.':'العنوان يستخدم HTTP دون تشفير.');
+    r.expectedUrl=await fingerprintUrl(new URL(/^https?:\/\//i.test(body)?body:'https://'+body.replace(/^\/\//,'')).href)}catch{}
+  if(!$('remember8').checked&&!bulk){records.forEach(a=>clearTimeout(a.timer));records=[]}
+  records.unshift(r);
+  if(records.length>10)clearTimeout(records.pop().timer);
+  startSources(r);
+  show(r)
+ }catch{fail('تعذّر إتمام الفحص. أعد تحميل الصفحة.')}
+ finally{$('fileProgress').hidden=true;busy=false;$('form').inert=false;$('go').replaceChildren(icon('scan'),'افحص الآن');}
+};
+$('form').oninput=e=>{if(!busy){fail('');clearReport();document.querySelector('.hero').hidden=false}};
+const notice=msg=>{$('noticeText').textContent=msg;if(!$('notice8').open)$('notice8').showModal()};
+const riskLabel={clear:'لا مؤشرات',neutral:'لا تطابق أو نمط واضح',danger:'خطر مرتفع',unknown:'غير حاسم',warn:'تحذير',pending:'قيد الفحص'};
+$('menu8').onclick=()=>$('menu8').setAttribute('aria-expanded',String($('dock').classList.toggle('open')));
+const autoMatch=matchMedia('(prefers-color-scheme: light)');
+function deviceMode(){
+ document.documentElement.dataset.mode=autoMatch.matches?'light':'dark';
+ $('autoTheme').classList.add('on');paintTheme()
+}
+$('autoTheme').onclick=()=>{deviceMode();try{localStorage.setItem('mirsad-mode','auto')}catch{}};
+$('mode').addEventListener('click',()=>$('autoTheme').classList.remove('on'));
+autoMatch.onchange=()=>{if($('autoTheme').classList.contains('on'))deviceMode()};
+try{if(localStorage.getItem('mirsad-mode')==='auto')deviceMode()}catch{}
+function download8(name,content){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type:'text/plain;charset=UTF-8'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+function comparison(){
+ const a=records[+$('left8').value],b=records[+$('right8').value];$('compared').replaceChildren();if(!a||!b)return;
+ for(const [t,fn] of [['التصنيف',r=>riskLabel[r.level]],['مؤشرات محلية',r=>r.signs.length],['قوائم مطابقة',r=>r.sources.filter(x=>x.hits).length],['قوائم متاحة',r=>r.sources.filter(x=>x.count).length]]){
+ const row=element('div','','spread');row.append(element('span',fn(a)),element('b',t),element('span',fn(b)));$('compared').append(row)}
+}
+function dashboard(){
+ const active=$('board').open,totals={};
+ $('bars8').replaceChildren();
+ for(const r of records)totals[r.level]=(totals[r.level]||0)+1;
+ $('bars8').append(element('h3','عدد الفحوصات '+records.length));
+ for(const [level,n] of Object.entries(totals)){
+ const bar=document.createElement('progress');bar.max=records.length;bar.value=n;bar.setAttribute('aria-label',riskLabel[level]);$('bars8').append(element('span',riskLabel[level]+'  '+n),bar)}
+ $('compare8').hidden=records.length<2;
+ for(const [idx,key] of ['left8','right8'].entries()){
+ const v=active?$(key).value:idx;$(key).replaceChildren();
+ records.forEach((r,i)=>$(key).add(new Option((i+1)+' · '+r.rtype+' '+r.when,i)));$(key).value=v;$(key).onchange=comparison}
+ comparison();
+ $('save8').onclick=()=>download8('mirsad-stats.json',JSON.stringify({count:records.length,totals},null,2))
+}
+$('remember8').onchange=()=>{if(!$('remember8').checked)clearDevice()};
+function status8(){
+ const el=$('sourceStatus');el.replaceChildren(element('h3','حالة المصادر في هذه الجلسة'));
+ const last=new Map;
+ for(const r of records)for(const s of r.sources)if(!last.has(s.id))last.set(s.id,s);
+ for(const [id,name,,detail] of catalogs){
+ const item=last.get(id);
+ const tag=({live:'جُلبت',bundle:'مدمجة',pending:'جاري التحقق',snapshot:'احتياطية',error:'متعذرة'})[item?.mode]||'لم تُختبر';
+ drawRow(el,name,detail,item?.mode==='error'?'stale':'none',tag,item?.asof?new Date(item.asof).toLocaleString('ar-SA-u-ca-gregory-nu-latn'):'')
+ }}
+function summary8(data){
+ const [k,l,total,hits]=data;
+ return 'مِرصاد · ملخّص غير موثّق\nنوع الفحص '+labels[k]+'\nالنتيجة '+riskLabel[l]+'\nعدد القوائم المتاحة '+total+'\nعدد القوائم المطابقة '+hits+'\nلا يضمن الفحص السلامة.'
+}
+$('shareBtn').onclick=()=>{
+ const r=selected,arr=[r.kind,r.level,r.sources.filter(x=>x.count).length,r.sources.filter(x=>x.hits).length];
+ $('safeText').value=summary8(arr);$('shareNotice').textContent='';$('share8').showModal();
+ const copy=async v=>{try{await navigator.clipboard.writeText(v);$('shareNotice').textContent='تم النسخ'}catch{$('safeText').value=v;$('safeText').select()}};
+ $('copy8').onclick=()=>copy(summary8(arr));
+ $('link8').onclick=()=>copy(location.origin+location.pathname+'#summary='+arr.join(','));
+ $('wrong8').onclick=()=>download8('mirsad-feedback.txt','بلاغ نتيجة غير دقيقة\n'+summary8(arr)+'\nأرسله للمشرف عبر قناة آمنة دون إرفاق العيّنة أو بياناتك.')
+};
+if(location.hash.length<90&&location.hash.startsWith('#summary=')){
+ const row=location.hash.slice(9).split(',');history.replaceState(null,'',location.pathname);
+ if(row.length===4&&Object.hasOwn(labels,row[0])&&Object.hasOwn(riskLabel,row[1])&&row.slice(2).every(n=>/^\d{1,2}$/.test(n))&&+row[2]>=+row[3])notice(summary8(row))
+}
+$('recheck').onclick=()=>{if(!selected||busy)return;const r=selected;
+ if(r.kind==='file'){change('file');notice('اختر الملف مرة أخرى لقراءة أحدث نسخة.');return}
+ if(r.kind==='hash'){change('hash');$('value').value=r.digest;$('form').requestSubmit();return}
+ if($(r.kind==='message'?'message':'value').value.trim())$('form').requestSubmit();
+ else notice('أعد إدخال القيمة الأصلية. لا نحتفظ بالنص في السجل.')};
+$('privateOnly').onchange=()=>{
+   repWorker?.terminate();repWorker=null;
+   for(const a of records){clearTimeout(a.timer);for(const item of a.sources)if(item.mode==='pending')item.mode='error';syncSummary(a)}
+   $('local').textContent=$('privateOnly').checked?'المطابقة بالقوائم المضمّنة فقط':'محرك بايثون جاهز';
+   $('readText').disabled=$('privateOnly').checked
+ };
+ let media='qr' ,ticket=0,ocr=null;
+function openImage(m){
+ media=m;$('mediaTitle').textContent=m==='qr'?'فحص رمز QR':'قراءة لقطة شاشة';
+ $('mediaNote').textContent=m==='qr'?'اختر صورة أو الصقها. سنعرض النص قبل الفحص ولن نفتح الرابط.':'نحمّل محرّك القراءة وملفات اللغة من jsDelivr عند الحاجة. تبقى الصورة على جهازك. راجع النص واحذف الأسرار قبل الفحص.';
+ $('image8').value='';$('readState').textContent='';$('extract8').value='';$('send8').disabled=false;if(!$('media8').open)$('media8').showModal()
+}
+$('media8').onclose=()=>{ticket++;$('extract8').value='';$('image8').value='';ocr?.terminate();ocr=null};
+$('readQR').onclick=()=>openImage('qr');$('readText').onclick=()=>openImage('text');
+function load8(name){
+ return new Promise((ok,no)=>{const tag=document.createElement('script');tag.integrity={"qr": "sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx", "ocr": "sha384-r1ru3tcf6FhnCFR4B7pIFG+BhFF9LlFtz/P1y4pblWn3AGs9y3lBx5SKLNf4+rED"}[name];tag.src='./'+name+'.js';tag.onload=ok;tag.onerror=no;document.head.append(tag)})
+}
+// Check the declared dimensions before asking the platform to allocate an image.
+async function imageOK(file){
+ const v=new DataView(await file.slice(0,1024*1024).arrayBuffer());
+ const byte=i=>v.getUint8(i),short=i=>v.getUint16(i),word=i=>v.getUint32(i);
+ const within=(w,h)=>w>0&&h>0&&w<=12000&&h<=12000&&w*h<=24000000;
+ try{
+ if(file.type==='image/png')return word(0)===0x89504e47&&word(4)===0x0d0a1a0a&&word(8)===13&&word(12)===0x49484452&&within(word(16),word(20));
+ if(file.type==='image/jpeg'&&short(0)===0xffd8){
+   for(let i=2;i+9<v.byteLength;){
+     if(byte(i++)!==255)return false;
+     while(byte(i)===255)i++;
+     const code=byte(i++),size=short(i);
+     if(size<2||code===218||code===217)return false;
+     if([192,193,194,195,197,198,199,201,202,203,205,206,207].includes(code))return within(short(i+5),short(i+3));
+     i+=size
+   }
+ }
+ if(file.type==='image/webp'&&word(0)===0x52494646&&word(8)===0x57454250){
+   if(word(12)===0x56503858)return !(byte(20)&2)&&within((v.getUint32(24,true)&0xffffff)+1,(v.getUint32(27,true)&0xffffff)+1);
+   if(word(12)===0x56503820)return within(v.getUint16(26,true)&16383,v.getUint16(28,true)&16383);
+   if(word(12)===0x5650384c&&byte(20)===47){const bits=v.getUint32(21,true);return within((bits&16383)+1,((bits>>>14)&16383)+1)}
+ }
+ }catch{}
+ return false
+}
+
+async function picture(f){
+ if(!f)return;
+ ocr?.terminate();ocr=null;const t=++ticket,mode=media;
+ const note=msg=>{if(t===ticket)$('readState').textContent=msg};
+ $('send8').disabled=true;$('extract8').value='';
+ let img,worker;
+ try{
+ if(!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>10000000)return note('اختر صورة PNG أو JPEG أو WebP أقل من 10 ميجابايت.');
+ if(!await imageOK(f))return note('الصورة غير مدعومة أو أبعادها كبيرة جدًا. اختر صورة أصغر وصالحة.');
+ if(t!==ticket)return;
+ note('نقرأ الصورة…');img=await createImageBitmap(f);if(t!==ticket)return;
+ if(img.width*img.height>24000000)return note('الصورة كبيرة جدًا، قصّ الجزء المطلوب.');
+ const canvas=document.createElement('canvas'),scale=Math.min(1,2200/Math.max(img.width,img.height));
+ canvas.width=Math.max(1,Math.floor(img.width*scale));canvas.height=Math.max(1,Math.floor(img.height*scale));
+ const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);
+ let value='';
+ if(mode==='qr'){
+ if(!window.jsQR)await load8('qr');if(t!==ticket)return;
+ value=jsQR(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height)?.data||'';
+ }else{
+ if($('privateOnly').checked)return note('قراءة النصوص متوقفة في وضع القوائم المضمّنة.');
+ if(!window.Tesseract)await load8('ocr');if(t!==ticket)return;
+ note('نحمّل لغتي القراءة…');
+ worker=await Tesseract.createWorker(['ara','eng'],1,{workerPath:new URL('./read.js',location.href).href,workerBlobURL:false,cacheMethod:'none',corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0',logger:e=>{if(e.status==='recognizing text')note('قراءة النص '+Math.round(e.progress*100)+'%')}});
+ if(t!==ticket)return;ocr=worker;value=(await worker.recognize(canvas)).data.text.trim();
+ }
+ if(t!==ticket)return;
+ if(value.length>10000)return note('النص أطول من حدّ الفحص. اختر جزءًا أصغر.');
+ $('extract8').value=value;note(value?'راجع النص قبل المتابعة.':'تعذّرت القراءة. جرّب صورة أوضح.');
+ }catch{note('تعذّرت قراءة الصورة. تحقق من الاتصال أو ألصق النص يدويًا.')}
+ finally{img?.close();worker?.terminate();if(ocr===worker)ocr=null;if(t===ticket)$('send8').disabled=false}
+}
+$('image8').onchange=e=>picture(e.target.files[0]);
+document.addEventListener('paste',e=>{if(busy||document.querySelector('dialog[open]:not(#media8)'))return;const f=e.clipboardData?.files[0];if(!f?.type.startsWith('image/'))return;e.preventDefault();if(!$('media8').open)openImage('text');picture(f)});
+$('send8').onclick=()=>{const v=$('extract8').value.trim();if(!v||busy)return;
+ const url=/^(?:https?:\/\/|(?:[\w-]+\.)+[a-z]{2,}(?:[/:]|$))\S*$/i.test(v);
+ if(url&&v.length>2048){$('readState').textContent='الرابط أطول من حد الفحص.';return}
+ if(media==='qr'&&!url&&/^[a-z]+:/i.test(v)){$('readState').textContent='رمز غير مدعوم. لا تفتح وجهته تلقائيًا.';return}
+ $('media8').close();change(url?'url':'message');$(url?'value':'message').value=v;$('form').requestSubmit()};
+$('mail8').onclick=()=>{change('message');$('message').placeholder='ألصق ترويسات From وReply-To ونص البريد بعد حذف بياناتك.';$('message').focus()};
+$('ip8').onclick=()=>{change('url');$('value').placeholder='أدخل اسم نطاق أو عنوان IPv4 أو IPv6 بين قوسين مربعين';$('value').focus()};
+document.addEventListener('keydown',e=>{if(busy||document.querySelector('dialog[open]')||!e.altKey||!/[1-4]/.test(e.key))return;
+const k=['url','file','message','hash'][Number(e.key)-1];if(!k)return;e.preventDefault();change(k);$(k==='file'?'drop':k==='message'?'message':'value').focus()});
+let stopRun=false,bulk=false;
+ $('batch8').addEventListener('close',()=>{if(!$('remember8').checked){$('batchRows').replaceChildren();records=selected?[selected]:[]}});
+ 
+$('many8').onclick=()=>{if(!busy){$('batchRows').replaceChildren();$('batchMeter').value=0;$('batch8').showModal()}};
+$('stop8').onclick=()=>{stopRun=true};
+$('batch8').oncancel=e=>{if(bulk){e.preventDefault();stopRun=true}};
+$('files8').onchange=async e=>{
+ const files=Array.from(e.target.files);e.target.value='';if(!files.length||busy||bulk)return;
+ if(files.length>10)return notice('اختر حتى 10 ملفات في الدفعة.');
+ stopRun=false;bulk=true;$('batchRows').replaceChildren();$('files8').disabled=true;$('stop8').hidden=false;$('batch8').querySelector('.close').disabled=true;
+ $('batchMeter').max=files.length;$('batchMeter').value=0;
+ try{for(const f of files){
+ if(stopRun)break;
+ const row=element('button','');row.append(element('bdi',showName(f.name)),element('span','جارٍ الفحص…'));row.disabled=true;$('batchRows').append(row);
+ const before=records[0];change('file');choose(f);await $('form').onsubmit({preventDefault(){}});
+ const r=records[0];
+ if(!r||r===before)row.lastChild.textContent='تعذّر الفحص';
+ else{
+ while(r.sources.some(x=>x.mode==='pending'))await new Promise(res=>setTimeout(res,100));
+ row.lastChild.textContent=r.title;row.onclick=()=>{if(!bulk){$('batch8').close();change('file');if(!$('remember8').checked)records=[r];show(r)}};row.disabled=false
+ }
+ $('batchMeter').value++;
+ }}finally{bulk=false;$('files8').disabled=false;$('stop8').hidden=true;$('batch8').querySelector('.close').disabled=false}
+};
+let install;
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();install=e});
+$('addApp').onclick=async()=>{if(install){await install.prompt();install=null}else notice('من قائمة المتصفح اختر تثبيت التطبيق أو أضف إلى الشاشة الرئيسية إذا كان الخيار متاحًا.')};
+if(location.hash.startsWith('#check=')){
+ try{const raw=location.hash.slice(7);history.replaceState(null,'',location.pathname);if(raw.length>6200)throw Error();const v=decodeURIComponent(raw);if(/^https?:\/\//i.test(v)&&v.length<=2048)$('value').value=v}catch{}
+}
+
+
+if(location.protocol==='file:')fail('افتح الموقع من خادم ويب لتشغيل بايثون.');
+</script></html>
+

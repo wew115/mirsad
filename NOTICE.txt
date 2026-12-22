@@ -1,0 +1,1 @@
+Python in the browser via Pyodide 0.27.7, https://github.com/pyodide/pyodide/tree/0.27.7 (MPL 2.0). The bundled pyodide.asm.js uses en-US for the short timezone name to avoid truncating multi-byte strings. Python license https://docs.python.org/3.12/license.html
